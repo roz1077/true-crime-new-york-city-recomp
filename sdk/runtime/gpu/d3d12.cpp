@@ -4000,9 +4000,13 @@ float D3D12Backend::UiSqueeze(const State& s, const Assembled& a, const DrawText
         const bool in_menu = menu_frame_ == frame_ || (frame_ > 0 && menu_frame_ == frame_ - 1);
         if (shift_x && render_.ultrawide_hud_edges && world_frame_ == frame_ && !in_menu) {
             const bool bottom_glyph = (hi - lo) < 24.0f && (y_hi - y_lo) < 34.0f && y_lo > float(guest_h_) * 0.80f;
+            const bool top_band = y_hi <= float(guest_h_) * 0.25f;
+            const bool bot_band = y_lo >= float(guest_h_) * 0.52f;
             if (!bottom_glyph) {
-                if (hi <= float(guest_w_) * 0.365f) *shift_x = -(1.0f - squeeze);
-                else if (lo >= float(guest_w_) * 0.70f) *shift_x = 1.0f - squeeze;
+                if ((top_band && hi <= float(guest_w_) * 0.35f) || (bot_band && hi <= float(guest_w_) * 0.42f))
+                    *shift_x = -(1.0f - squeeze);
+                else if ((top_band || bot_band) && lo >= float(guest_w_) * 0.68f)
+                    *shift_x = 1.0f - squeeze;
             }
         }
         return squeeze;
@@ -10002,7 +10006,8 @@ void D3D12Backend::CollectAoProfile() {
         const double ao_total = ms[0] + ms[1] + ms[2] + ms[3];
         LOGR("AO GPU profile: %s %s%s %ux%u | 120 frames | frame %.2f ms wall, GPU span %.2f ms | AO GPU %.2f ms: "
              "prepass %.2f, horizon %.2f, temporal %.2f, resolve %.2f | %.2f flushes/frame | AO flush CPU %.2f ms",
-             render_.ao_method == 1 ? "SSAO" : "GTAO", render_.ao == 1 ? "Half" : "Full",
+             render_.ao_method == 1 ? "SSAO" : "GTAO",
+             render_.ao == 3 ? "Quarter" : render_.ao == 1 ? "Half" : "Full",
              ao_temporal_ ? " temporal" : "", ao_half_w_, ao_half_h_, wall / n, ao_profile_gpu_ms_ / n,
              ao_total / n, ms[0] / n, ms[1] / n, ms[2] / n, ms[3] / n, double(ao_profile_flushes_) / n,
              ao_profile_cpu_ms_ / n);

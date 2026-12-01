@@ -1,7 +1,32 @@
 # Changelog
 
-## Unreleased
+## 0.9.2.6 - Beta 6 (2026-12-01)
 
+- **PS2-style car-body and dry-road reflections (enabled by default).** Opaque car paint now reflects the live city
+  environment (billboards, neon signs, streetlights) continuously across the roof, hood, trunk, and doors at a
+  subtle PS2-matched clearcoat level, and dry asphalt now carries a subtle reflective streetlight sheen.
+- **Road markings and decals fixed.** Crosswalks, lane lines, and potholes no longer flicker, overlap inconsistently
+  when turning the camera, or break after mission restarts and rain transitions.
+- **Dojo mirror fixed.** Lifted the original 4-reflection-per-frame limit for vertical mirrors so all dojo mirror
+  panels render at full distance instead of dropping the leftmost panel to a flat quad.
+- **Shadow fixes and launcher toggle:**
+  - Fixed outdoor NPC shadows back-projecting high up onto shadowed walls facing away from the sun.
+  - Fixed stale interior point lights carrying outdoors across door/scene transitions and causing stretched radial
+    shadows, and added a **Stabilize night shadows** toggle in the launcher (**Lighting & Effects**) so you can switch
+    between smoothed night shadow light transitions and original Xbox behaviour.
+- **Ultrawide improvements:**
+  - Added **Keep FMV aspect ratio** and **Ultrawide HUD at edges** toggles in the launcher (**Display**). Edge-anchored
+    HUD keeps menus, CompStat, save/load screens, subtitles, and cutscenes centered while moving the gameplay HUD to
+    the screen edges.
+  - Widened the crowd manager's horizontal visibility/spawn cone (`sub_001B4F20`) on ultrawide displays so pedestrians
+    spawn, stay loaded, and upgrade to full models all the way to the ultrawide screen edges instead of culling outside
+    a +/-45 degree cone.
+- **Ambient occlusion & performance:**
+  - Added **Quarter resolution** to **Occlusion quality** (alongside Half and Full) for significantly lighter AO on
+    older GPUs, and fixed the F10 / in-game menu stepping order (`Quarter -> Half -> Full`).
+  - Capped **Traffic distance** to `1.5x` (removing `2x`, which spawned vehicles too far away).
+- **Launcher layout cleanup.** Aligned dropdowns and checkboxes into clean rows across Display, Image Quality,
+  Lighting & Effects, Colour, Textures, and Audio.
 - Fixed a wild read in the light/flare pass when a cutscene or parked camera was outside the world. The cell bitmap
   computed its 16x16 index with a signed remainder; a large negative camera coordinate produced `0x1FFFFFFF` after
   the shift and the byte read left guest memory. The remainder is now kept in 0..15, the same wrap the bitmap uses.

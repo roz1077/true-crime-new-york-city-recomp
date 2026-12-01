@@ -6491,7 +6491,8 @@ void VulkanBackend::FlushDeferredScene(std::source_location where) {
     if (ao_ran) {
         static std::atomic<bool> logged_ao{false};
         if (!logged_ao.exchange(true, std::memory_order_relaxed))
-            LOGR("vulkan: receiver GTAO active (%s, %u variants warmed)", ao_mode_ == 1 ? "Half" : "Full",
+            LOGR("vulkan: receiver GTAO active (%s, %u variants warmed)",
+                 ao_mode_ == 3 ? "Quarter" : ao_mode_ == 1 ? "Half" : "Full",
                  ao_built_.load());
     }
     static std::atomic<int> logged_flushes{0};
@@ -8940,9 +8941,13 @@ float VulkanBackend::UiSqueeze(const State& s, const Assembled& a, const std::ar
         const bool in_menu = menu_frame_ == cur || (cur > 0 && menu_frame_ == cur - 1);
         if (shift_x && ultrawide_hud_edges_ && world_frame_ == cur && !in_menu) {
             const bool bottom_glyph = (hi - lo) < 24.0f && (y_hi - y_lo) < 34.0f && y_lo > float(height_) * 0.80f;
+            const bool top_band = y_hi <= float(height_) * 0.25f;
+            const bool bot_band = y_lo >= float(height_) * 0.52f;
             if (!bottom_glyph) {
-                if (hi <= float(width_) * 0.365f) *shift_x = -(1.0f - squeeze);
-                else if (lo >= float(width_) * 0.70f) *shift_x = 1.0f - squeeze;
+                if ((top_band && hi <= float(width_) * 0.35f) || (bot_band && hi <= float(width_) * 0.42f))
+                    *shift_x = -(1.0f - squeeze);
+                else if ((top_band || bot_band) && lo >= float(width_) * 0.68f)
+                    *shift_x = 1.0f - squeeze;
             }
         }
         return squeeze;
