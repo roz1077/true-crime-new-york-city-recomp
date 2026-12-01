@@ -1010,7 +1010,7 @@ std::string Value(Row row) {
             return kNames[choices::AoMethodChoice(s.ao, s.ao_method)];
         }
     case Row::AoQuality:
-        return s.ao_quality == 1 ? "Half" : "Full";
+        return s.ao_quality == 3 ? "Quarter" : s.ao_quality == 1 ? "Half" : "Full";
     case Row::BuildingSeamFix:
         return s.building_seam_fix ? "On" : "Off";
     case Row::PcContrast:

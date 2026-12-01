@@ -1,4 +1,5 @@
 #include "gpu/shaders.h"
+#include "core/dev_env.h"
 #include "gpu/vertex.h"
 
 #include <algorithm>
@@ -241,7 +242,7 @@ const char* kVsEpilogue = R"(
     if (surf.w < 0) p.xy += 0.5;
     if (surf.w == 0 && abs(p.x - (surf.x - 0.5)) < 1e-3) p.x = surf.x;
     if (surf.w == 0 && abs(p.y - (surf.y - 0.5)) < 1e-3) p.y = surf.y;
-    q.x = (p.x * 2 / surf.x - 1) * tscale.z;
+    q.x = (p.x * 2 / surf.x - 1) * tscale.z + ext.z;
     q.y = 1 - p.y * 2 / surf.y;
     q.z = p.z * surf.z;
     q.xyz *= p.w;
@@ -255,7 +256,7 @@ const char* kVsEpilogue = R"(
         float4 pp = prevPos;
         pp.w = magclamp(pp.w);
         float4 qp;
-        qp.x = (pp.x * 2 / surf.x - 1) * tscale.z;
+        qp.x = (pp.x * 2 / surf.x - 1) * tscale.z + ext.z;
         qp.y = 1 - pp.y * 2 / surf.y;
         qp.xy *= pp.w;
         qp.zw = float2(0, pp.w);
@@ -719,6 +720,27 @@ PixelKey MakePixelKey(const State& s, const TexInfo tex[4]) {
             else if (m == 0xD || m == 0xE) m = t.kind == kTexCube ? 0xE : 0xD;
             k.tex_modes |= m << (i * 5);
         }
+        // The world materials subtract projected t2.rgb from r0/r1. A nonzero edge
+        // texel in that mask can darken pixels outside the projection with clamp addressing.
+        // Non-road wall/terrain receivers (no t1 road overlay) also receive 2D projective
+        // shadows on surfaces facing away from the sun (back-projection high up on walls).
+        static const bool clip_projected_shadows = DevEnv("TCNYC_CLIP_PROJECTED_SHADOWS") != nullptr;
+        static const bool shadow_backproj_fix = [] {
+            const char* e = std::getenv("TCNYC_SHADOW_BACKPROJ_FIX");
+            return !(e && e[0] == '0' && e[1] == '\0');
+        }();
+        const TexInfo& shadow = k.tex[2];
+        const uint32_t count = k.count & 0xFF;
+        if (count && count <= 8 && ((k.tex_modes >> 10) & 0x1F) == 1 &&
+            shadow.kind == kTex2D && !shadow.rect && (shadow.flags & kTexTarget)) {
+            const uint32_t inputs = k.rgb_in[count - 1];
+            // A = r0/r1, B = one, C = t2, D = minus one. Write AB+CD to r0.
+            if ((inputs == 0xCC20CA40 || inputs == 0xCD20CA40) && k.rgb_out[count - 1] == 0xC00) {
+                if (clip_projected_shadows) k.tex[2].flags |= kTexClipShadow;
+                if (shadow_backproj_fix && ((k.tex_modes >> 5) & 0x1F) == 0)
+                    k.tex[2].flags |= kTexShadowLitGate;
+            }
+        }
         k.dot_mapping = d[55];
         k.input_texture = d[56];
         k.compare_mode = d[42];
@@ -734,6 +756,13 @@ PixelKey MakePixelKey(const State& s, const TexInfo tex[4]) {
         // 0x20, no stage 0 texture). Both must be matched: a car whose body is untextured paint
         // with a few textured panels (boot lid, trim) otherwise shows those panels without the
         // reflection tint and they read as differently coloured squares.
+        // Car body reflections are enabled by default (matching PS2). Set
+        // TCNYC_CAR_BODY_REFLECTIONS=0 to strip scene reflections from opaque car
+        // bodies while keeping glass reflective.
+        static const bool strip_car_body_reflections = [] {
+            const char* e = std::getenv("TCNYC_CAR_BODY_REFLECTIONS");
+            return e && e[0] == '0';
+        }();
         constexpr uint32_t kLerpReflection = 0x11CDCC31;
         const bool textured = d[54] == 0x21 && d[34] == 0xC4C80000 && (k.tex_modes & 0x3FF) == 0x21;
         const bool untextured = d[54] == 0x20 && d[34] == 0xC4200000 && (k.tex_modes & 0x3FF) == 0x20;
@@ -744,12 +773,18 @@ PixelKey MakePixelKey(const State& s, const TexInfo tex[4]) {
             (tex[1].flags & kTexTarget) && !tex[1].shadow &&
             SimpleState(s, kMBlendEnable) && SimpleState(s, kMSrcBlend) == 1 &&
             SimpleState(s, kMDestBlend) == 0x302 && SimpleState(s, kMZWriteEnable)) {
-            // Stage 3 normally writes C0.a * r1.rgb + (1 - C0.a) * r0.rgb to r0.
-            // Pass r0.rgb through as r0 * ONE + ZERO * ZERO and drop the unused target fetch
-            // (stage 1's t1). Stage 2 premultiplies r0.rgb by the paint alpha (r0.a or v0.a) for
-            // the ONE, SRC_ALPHA blend; it reads no texture, so it stays.
-            k.rgb_in[3] = 0xCC200000;
-            k.tex_modes &= ~(0x1Fu << 5);
+            if (strip_car_body_reflections) {
+                // Stage 3 normally writes C0.a * r1.rgb + (1 - C0.a) * r0.rgb to r0.
+                // Pass r0.rgb through as r0 * ONE + ZERO * ZERO and drop the unused target fetch
+                // (stage 1's t1). Stage 2 premultiplies r0.rgb by the paint alpha (r0.a or v0.a) for
+                // the ONE, SRC_ALPHA blend; it reads no texture, so it stays.
+                k.rgb_in[3] = 0xCC200000;
+                k.tex_modes &= ~(0x1Fu << 5);
+            } else {
+                // Opaque car bodies multiply t1 by v1.rgb (~0.0745 specular), making reflections
+                // barely visible compared to PS2. Boost t1 before the stage-1 multiply.
+                k.tex[1].flags |= kTexCarReflect;
+            }
         }
         // TCNYC's DoubleConstAdd (0x3C80 -> outc.a = 1 - r0.a) and DoubleConstAddIgnoreAlpha
         // (0x3480 -> outc.a = 1 - v0.a) render translucent reflective interior glass with
@@ -1022,6 +1057,51 @@ std::string PixelHlsl(const PixelKey& k) {
         for (int i = 0; i < 4; i++) {
             body += TexFetch(k, i);
             body += Hooks().Fetched(k.tex[i], i);
+            if (k.tex[i].flags & kTexUnpremul)
+                body += F("t%d.rgb = t%d.a > 0.001 ? saturate(t%d.rgb / t%d.a) : t%d.rgb;\n", i, i, i, i, i);
+            if (k.tex[i].flags & kTexCarReflect) {
+                // 89CD8000 packs the live upper environment (buildings/neon/sky) into v in [0, 0.5]
+                // and the lower screen (including the player's own black car at u≈0/1) into v in [0.5, 1].
+                // Horizontal surfaces (roof, trunk lid, bonnet) reflect into v in [0.5, 1] and hit the
+                // car's own black silhouette; fold v continuously into [0.01, 0.48] so every panel
+                // reflects the live environment. Boost bright reflections to compensate for opaque
+                // car paint's low ~0.075 specular while keeping dark areas dark and chrome untouched.
+                body += F("{\n"
+                          "    float2 ruv = (tc%d.xy / tc%d.w) + texsize[%d].zw;\n"
+                          "    ruv.y = (0.5 - abs(frac(ruv.y) - 0.5)) * 0.94 + 0.01;\n"
+                          "    t%d = tex%d.Sample(smp%d, ruv);\n"
+                          "    float lum = dot(t%d.rgb, float3(0.299, 0.587, 0.114));\n"
+                          "    float w = saturate((lum - 0.07) * 4.5);\n"
+                          "    float gloss = w * w * (3.0 - 2.0 * w);\n"
+                          "    float v1m = max(v1.r, max(v1.g, v1.b));\n"
+                          "    float target = max(v1m, 0.65);\n"
+                          "    float boost = (v1m > 0.001) ? min(target / v1m, 9.0) : 1.0;\n"
+                          "    t%d.rgb = t%d.rgb * lerp(1.0, boost, gloss);\n"
+                          "}\n", i, i, i, i, i, i, i, i, i);
+            }
+            if (k.tex[i].flags & kTexShadowLitGate) {
+                // Suppress back-projected 2D shadows on surfaces facing away from the sun
+                // (where vertex lighting v0 equals ambient with no direct sun contribution).
+                body += F("{\n"
+                          "    float lit = max(v0.r - amb.r, max(v0.g - amb.g, v0.b - amb.b));\n"
+                          "    t%d.rgb *= saturate((lit - 0.02) * 12.0);\n"
+                          "}\n", i);
+            }
+        }
+        static const bool road_sheen_enabled = [] {
+            const char* e = std::getenv("TCNYC_ROAD_SHEEN");
+            return !(e && e[0] == '0' && e[1] == '\0');
+        }();
+        if (road_sheen_enabled && (k.tex[1].flags & kTexUnpremul) && !(k.tex[0].flags & kTexTarget)) {
+            // Give dry asphalt a subtle base reflection alpha so the planar road sheen
+            // shows across the whole street (not only in puddles), while still being
+            // masked by crosswalk markings (t1.a) and shadows (t2.a) in stages 0-3.
+            body += "t0.a = saturate(t0.a + 0.24);\n";
+        }
+        if (k.tex[2].flags & kTexClipShadow) {
+            // Compute the normal sample first so its derivatives remain defined.
+            body += "float2 shadow_uv = tc2.xy / tc2.w;\n"
+                    "if (tc2.w <= 0 || !all(shadow_uv >= 0) || !all(shadow_uv <= 1)) t2.rgb = 0;\n";
         }
         for (int i = 0; i < 4; i++) {
             uint32_t m = (k.tex_modes >> (i * 5)) & 0x1F;
@@ -1035,9 +1115,20 @@ std::string PixelHlsl(const PixelKey& k) {
         for (uint32_t st = 0; st < n; st++) {
             ps.stage = int(st);
             ps.code += "{\n";
-            std::string wc = ps.Stage(k.rgb_in[st], k.rgb_out[st], false);
-            std::string wa = ps.Stage(k.a_in[st], k.a_out[st], true);
-            ps.code += wc + wa + "}\n";
+            if (st == 3 && (k.tex[1].flags & kTexCarReflect)) {
+                // Stage 3 on car bodies blends r0 and r1 by pc[6].a (~0.149 on paint vs
+                // ~0.400 on glass). Raise the floor to 0.25 when reflective so live
+                // neon/building reflections read as a subtle PS2-style clearcoat (softer
+                // than glass, never chrome-like).
+                ps.code += "float ref_w = (pc[6].a > 0.001) ? max(pc[6].a, 0.25) : 0.0;\n"
+                           "r0.rgb = lerp(r0.rgb, r1.rgb, ref_w);\n";
+                std::string wa = ps.Stage(k.a_in[st], k.a_out[st], true);
+                ps.code += wa + "}\n";
+            } else {
+                std::string wc = ps.Stage(k.rgb_in[st], k.rgb_out[st], false);
+                std::string wa = ps.Stage(k.a_in[st], k.a_out[st], true);
+                ps.code += wc + wa + "}\n";
+            }
         }
         body += ps.code;
         if (k.final_abcd || k.final_efg) {
@@ -1075,6 +1166,8 @@ std::string PixelHlsl(const PixelKey& k) {
             else if (t.kind) body += F("float4 t%d = tex%d.Sample(smp%d, tc%d.xyz);\n", i, i, i, i);
             else body += F("float4 t%d = float4(1,1,1,1);\n", i);
             body += Hooks().Fetched(t, i);
+            if (t.flags & kTexUnpremul)
+                body += F("t%d.rgb = t%d.a > 0.001 ? saturate(t%d.rgb / t%d.a) : t%d.rgb;\n", i, i, i, i, i);
             if ((k.alphakill >> i) & 1) body += F("if (t%d.a == 0) discard;\n", i);
             const char* dst = f[8] == 5 ? "tmp" : "cur";
             std::string rgb = FfOp(f[0], FfArg(f[1], i, false), FfArg(f[2], i, false), FfArg(f[3], i, false), i, false);

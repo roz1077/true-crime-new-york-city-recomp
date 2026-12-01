@@ -92,6 +92,30 @@ inline constexpr GridSite kGridSites[] = {
 inline constexpr uint32_t kGridSiteCount = sizeof(kGridSites) / sizeof(kGridSites[0]);
 inline constexpr uint32_t kGridExpectedOccurrences = 20;
 
+// The flare/light cell bitmap also computes its 16x16 index with the compiler's signed-remainder
+// idiom (`(x + 100000) & 0x8000000F`, then dec/or/inc for negatives). The result is used with a
+// logical shift, so a negative remainder becomes 0x1FFFFFFF and the byte read leaves guest memory.
+// The bitmap is a modulo-16 wrap; keep the remainder in 0..15 by clearing the sign bit in the mask.
+// The following jns then always branches and the negative correction is dead.
+struct SignModSite {
+    uint32_t address;
+    uint32_t occurrences;
+};
+#if TCNYC_PAL_EU
+inline constexpr SignModSite kSignModSites[] = {{0x0014D8D6, 2}, {0x0014D917, 2}};
+#elif defined(TCNYC_PAL) && TCNYC_PAL
+inline constexpr SignModSite kSignModSites[] = {{0x0014DA86, 2}, {0x0014DAC7, 2}};
+#else
+inline constexpr SignModSite kSignModSites[] = {{0x0014D396, 2}, {0x0014D3D7, 2}};
+#endif
+inline constexpr uint32_t kSignModSiteCount = sizeof(kSignModSites) / sizeof(kSignModSites[0]);
+
+inline const SignModSite* SignModSiteAt(uint32_t address) {
+    for (uint32_t i = 0; i < kSignModSiteCount; i++)
+        if (kSignModSites[i].address == address) return &kSignModSites[i];
+    return nullptr;
+}
+
 // 0x13E7F0 builds the visible-portal list in a stack frame: sub esp, 0x204, list at esp+0x190, so only
 // 0x204-0x190 = 0x74 bytes (29 entries) before it runs into the saved registers/return address. The 5x5
 // ring (16 extra nodes) fits; the 7x7 ring (40) overflows it and crashes in an indirect call. Enlarge the
@@ -405,6 +429,7 @@ inline GridPatchResult PatchGridSources(const std::filesystem::path& dir, uint32
         }
     } changes;
     std::vector<uint32_t> seen(kGridSiteCount, 0);
+    std::vector<uint32_t> seen_mod(kSignModSiteCount, 0);
     std::vector<uint32_t> seen_frame(kFrameSiteCount, 0);
     uint32_t frame_occurrences = 0;
     uint32_t light_occurrences = 0;
@@ -523,6 +548,32 @@ inline GridPatchResult PatchGridSources(const std::filesystem::path& dir, uint32
                 inst_occurrences++;
                 continue;
             }
+            if (const SignModSite* site = SignModSiteAt(address)) {
+                if (line.find("0x8000000F") == std::string::npos) {
+                    result.error = "sign-mod site " + ToHex(address) + " has an unexpected mask";
+                    return result;
+                }
+                size_t target = i + 1;
+                while (target < lines.size() && lines[target].find_first_not_of(" \t\r") == std::string::npos)
+                    target++;
+                if (target >= lines.size()) {
+                    result.error = "sign-mod site " + ToHex(address) + " has no statement";
+                    return result;
+                }
+                std::string& code = lines[target];
+                const std::string from = "(uint32_t)(0x8000000Fu)";
+                const std::string to = "(uint32_t)(0x0000000Fu)";
+                if (const size_t at = code.find(from); at != std::string::npos) {
+                    code.replace(at, from.size(), to);
+                    changed = true;
+                } else if (code.find(to) == std::string::npos) {
+                    result.error = "sign-mod site " + ToHex(address) + " does not match";
+                    return result;
+                }
+                const size_t index = size_t(site - kSignModSites);
+                seen_mod[index]++;
+                continue;
+            }
             if (line.compare(comment + 12, 3, "sub") == 0) {
                 const FrameSite* fs = FrameSiteAt(address);
                 if (!fs) continue;
@@ -634,6 +685,14 @@ inline GridPatchResult PatchGridSources(const std::filesystem::path& dir, uint32
         if (seen[i] != kGridSites[i].occurrences) {
             result.error = "guest " + ToHex(kGridSites[i].address) + " appears " + std::to_string(seen[i]) +
                            " time(s), expected " + std::to_string(kGridSites[i].occurrences);
+            return result;
+        }
+    }
+    for (uint32_t i = 0; i < kSignModSiteCount; i++) {
+        if (seen_mod[i] != kSignModSites[i].occurrences) {
+            result.error = "sign-mod guest " + ToHex(kSignModSites[i].address) + " appears " +
+                           std::to_string(seen_mod[i]) + " time(s), expected " +
+                           std::to_string(kSignModSites[i].occurrences);
             return result;
         }
     }

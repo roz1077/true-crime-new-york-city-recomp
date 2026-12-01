@@ -27,6 +27,8 @@ struct Settings {
     uint32_t aspect = 0;             // the frame's shape, width / height x 1000; 0 the output's
     uint32_t renderer = 0;           // Windows: 0 Direct3D 12, 1 Vulkan; Linux is always Vulkan
     bool remove_cutscene_bars = false;  // show the full 3D picture behind the title's cutscene letterbox bars
+    bool fmv_keep_aspect = false;       // pillarbox 4:3 FMV movies instead of stretching them across wide frames
+    bool ultrawide_hud_edges = false;   // anchor left/right gameplay HUD elements to the edges on ultrawide displays
     uint32_t language = 1;           // the console language for text and subtitles (Fr/Es/It disc only): 1 English, 4 French, 5 Spanish, 6 Italian
     uint32_t audio_mode = 1;         // output mix: 0 mono, 1 stereo, 2 Dolby Pro Logic II
     bool force_stereo_output = true; // open the device as 2 ch 48 kHz (quiet TV/soundbar workaround)
@@ -49,15 +51,16 @@ struct Settings {
     bool bloom = true;                // bright-pass bloom on the finished frame
     uint32_t bloom_strength = 100;    // bloom brightness, percent of the original
     bool dof = true;                  // distance blur on the finished frame
-    uint32_t ao = 0;                  // ambient occlusion: 0 off, 1 half resolution, 2 full resolution
+    uint32_t ao = 0;                  // ambient occlusion: 0 off, 1 half resolution, 2 full resolution, 3 quarter resolution
     uint32_t ao_method = 0;           // ambient occlusion method: 0 GTAO, 1 SSAO
-    uint32_t ao_quality = 2;          // ambient occlusion quality kept while it is off: 1 half, 2 full resolution
+    uint32_t ao_quality = 2;          // ambient occlusion quality kept while it is off: 3 quarter, 1 half, 2 full resolution
     uint32_t shadow_resolution = 0;   // shadow maps: 0 the game's, 1 twice, 2 four times as sharp
     uint32_t shadow_softness = 0;     // shadow edges: 0 the game's single compare, 1 soft, 2 softer
+    bool night_shadow_stabilizer = true;  // debounce night shadow light switching (false = original Xbox behaviour)
     bool building_seam_fix = true;   // experimental priority for detailed city geometry
     uint32_t object_detail = 0;      // mesh LOD distance: 0 original, 1 high (2x), 2 very high (4x), 3 maximum
     uint32_t ped_limit = 0;          // full pedestrians at once: 0 the game's 15, then 20, 25, 30, 40, 50, 75
-    uint32_t traffic_distance = 0;   // ambient car spawn range: 0 the game's (default), 1 1.5x, 2 2x
+    uint32_t traffic_distance = 0;   // ambient car spawn range: 0 the game's (default), 1 1.5x
     uint32_t traffic_density = 0;    // ambient cars: 0 the game's, 1 1.5x, 2 2x, 3 3x, 4 4x, 5 5x
     uint32_t ped_density = 0;        // crowd density: 0 the game's, 1 1.5x, 2 2x, 3 3x (experimental)
     uint32_t ped_detail = 0;         // stand-in -> full pedestrian swap distance: 0 original, 1 2x, 2 4x, 3 maximum

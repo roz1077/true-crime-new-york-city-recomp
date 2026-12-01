@@ -1,5 +1,6 @@
 #include "game_addresses.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 
@@ -30,12 +31,15 @@
 //    active reflection colour target through 0x244080 restores its depth
 //    surface via 0x2440F0.
 //
-// 3. Sharp vertical mirrors (0x606F0): the Xbox release blurs vertical mirrors
-//    (like the locker room mirror) using [receiver+0x98] > 0, whereas PS2 shows
-//    a sharp reflection. 0x606F0 already has a native blur==0 fast path that
-//    skips the soften passes and composites the full 256x256 reflection. Zero
-//    [receiver+0x98] temporarily only for vertical mirrors (|normal.y| < 0.5),
-//    leaving horizontal floors and the wet-road renderer (0x144250) untouched.
+// 3. Sharp vertical mirrors & distance cutoff (0x606F0): the Xbox release blurs
+//    vertical mirrors (like the locker room mirror) using [receiver+0x98] > 0,
+//    whereas PS2 shows a sharp reflection. 0x606F0 already has a native blur==0
+//    fast path that skips the soften passes and composites the full 256x256
+//    reflection. Multi-panel vertical mirrors (like the dojo) also have a per-panel
+//    view-space Z cutoff at [parent->data+0x08] that drops distant panels until
+//    you walk right up to them; setting it to 0.0f skips the cutoff. Both are
+//    applied temporarily only for vertical mirrors (|normal.y| < 0.5), leaving
+//    horizontal floors and the wet-road renderer (0x144250) untouched.
 
 namespace {
 
@@ -108,9 +112,27 @@ X86_FUNC(sub_000606F0) {
     const uint32_t receiver = ctx.ecx;
     const bool vertical = receiver && IsVerticalReceiver(ctx, base, receiver);
     float saved_blur = 0.0f;
+    uint32_t cutoff_addr = 0;
+    float saved_cutoff = 0.0f;
     if (vertical) {
         saved_blur = X86_MEMF32(receiver + 0x98);
         X86_MEMF32(receiver + 0x98) = 0.0f;
+        // 0x606F0 caps planar reflections at 4 per frame ([0x3493C0] >= 4), which
+        // drops the 4th visible dojo mirror panel whenever the floor reflection is
+        // also active. Keep vertical mirrors under the cap so all panels reflect.
+        const uint32_t counter_addr = TC_ADDR(0x3493C0u);
+        if (X86_MEM32(counter_addr) >= 4u) {
+            X86_MEM32(counter_addr) = 3u;
+        }
+        if (!X86_MEM32(receiver + 0x2C)) {
+            const uint32_t parent = X86_MEM32(receiver + 0x24);
+            const uint32_t data = parent ? X86_MEM32(parent + 0x2C) : 0;
+            if (data) {
+                cutoff_addr = data + 0x08;
+                saved_cutoff = X86_MEMF32(cutoff_addr);
+                X86_MEMF32(cutoff_addr) = 0.0f;
+            }
+        }
     }
     const uint32_t prev_rt = g_refl_rt_data;
     const uint32_t prev_ds = g_refl_ds_struct;
@@ -123,6 +145,9 @@ X86_FUNC(sub_000606F0) {
     g_refl_ds_struct = prev_ds;
     if (vertical) {
         X86_MEMF32(receiver + 0x98) = saved_blur;
+        if (cutoff_addr) {
+            X86_MEMF32(cutoff_addr) = saved_cutoff;
+        }
     }
 }
 
@@ -141,3 +166,30 @@ void ReflectionDepthLeave(uint32_t prev_rt, uint32_t prev_ds) {
     g_refl_ds_struct = prev_ds;
 }
 } // namespace tcnyc
+
+// Road overlay decal ordering (USA 0x13E5A0):
+// The road renderer iterates two 8-byte-stride lists of visible road chunks
+// ([this+0x69C8], count [this+0x6B44] and [this+0x6844], count [this+0x69C0])
+// into the 256x256 projected road-decal target without a depth buffer. Because
+// those lists are populated in camera-dependent spatial order, rotating the
+// camera flips whether crosswalks/lane lines draw before or after overlapping
+// potholes and oil stains. Sorting both lists by each chunk's fixed guest
+// pointer keeps the compositing order deterministic at every camera angle.
+X86_EXTERN_FUNC(__imp__sub_0013E5A0);
+X86_FUNC(sub_0013E5A0) {
+    const uint32_t self = ctx.ecx;
+    if (self) {
+        auto sort_list = [&](uint32_t arr_off, uint32_t cnt_off) {
+            const uint32_t count = X86_MEM32(self + cnt_off);
+            if (count > 1u && count <= 47u) {
+                auto *entries = reinterpret_cast<uint64_t *>(base + self + arr_off);
+                std::sort(entries, entries + count, [](uint64_t a, uint64_t b) {
+                    return static_cast<uint32_t>(a) < static_cast<uint32_t>(b);
+                });
+            }
+        };
+        sort_list(0x69C8u, 0x6B44u);
+        sort_list(0x6844u, 0x69C0u);
+    }
+    __imp__sub_0013E5A0(ctx, base);
+}

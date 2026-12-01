@@ -16,8 +16,10 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <csignal>
 #include <cstdlib>
+#include <cstring>
 #include <cwchar>
 #include <map>
 #include <mutex>
@@ -122,6 +124,8 @@ void WriteGuestCrashPages(kernel::Thread& thread, EXCEPTION_POINTERS* e) {
     }
     const uint32_t esp_page = thread.ctx->esp & ~0xFFFu;
     if (esp_page >= 0x20000) dump(L"-stack.bin", esp_page - 0x20000u, 0x21000u);
+    // The flare pass reads its screen-space origin at 0x370000; the scene object is 0x36FE80.
+    dump(L"-flareorigin.bin", 0x36FE80u, 0x200u);
     if (mem::IsCommitted(0x37F8FCu)) {
         const uint32_t renderer = kernel::R32(0x37F8FCu);
         if (renderer && mem::IsCommitted(renderer + 0x55C0u)) {
@@ -423,6 +427,26 @@ LONG CALLBACK GuestWatchHandler(EXCEPTION_POINTERS* e) {
     if (!(c->Dr6 & 0x1ull)) return EXCEPTION_CONTINUE_SEARCH;
     const uint32_t watched = kernel::GuestWatchAddress();
     const uint32_t value = mem::IsCommitted(watched) ? kernel::R32(watched) : 0;
+    // XBE_FLARE_WATCH watches the gameplay camera's local matrix. Ignore ordinary per-frame
+    // updates and log the first write that leaves the camera translation far outside the world.
+    static const bool flare_watch = DevEnv("XBE_FLARE_WATCH") != nullptr;
+    uint32_t flare_camera = 0, flare_controller = 0, flare_target = 0;
+    if (flare_watch && mem::IsCommitted(0x360E00u)) {
+        const uint32_t game = kernel::R32(0x360E00u);
+        if (game && mem::IsCommitted(game + 0xACu)) flare_camera = kernel::R32(game + 0xACu);
+    }
+    if (flare_camera) {
+        flare_controller = mem::IsCommitted(flare_camera + 0x34u) ? kernel::R32(flare_camera + 0x34u) : 0;
+        flare_target = flare_controller ? flare_controller + 0x08u : flare_camera + 0x78u;
+    }
+    if (flare_watch && flare_target && watched == flare_target) {
+        float camera_z = 0.0f;
+        std::memcpy(&camera_z, &value, 4);
+        if (std::isfinite(camera_z) && std::fabs(camera_z) < 1000000.0f) {
+            c->Dr6 &= ~0x1ull;
+            return EXCEPTION_CONTINUE_EXECUTION;
+        }
+    }
     static std::atomic<int> hits{0};
     if (hits.fetch_add(1, std::memory_order_relaxed) < 32) {
         HMODULE mod = nullptr;
@@ -433,6 +457,21 @@ LONG CALLBACK GuestWatchHandler(EXCEPTION_POINTERS* e) {
             rva = uint64_t(c->Rip) - uint64_t(mod);
         if (kernel::Thread* t = kernel::Current(); t && t->ctx) {
             auto& g = *t->ctx;
+            if (flare_watch && flare_target && watched == flare_target) {
+                const uint32_t target = mem::IsCommitted(flare_camera + 0x17Cu) ? kernel::R32(flare_camera + 0x17Cu) : 0;
+                LOGE("watch: camera %08X controller %08X target %08X row %08X %08X %08X %08X", flare_camera,
+                     flare_controller, target,
+                     flare_controller && mem::IsCommitted(flare_controller + 0x0Cu) ? kernel::R32(flare_controller) : 0,
+                     flare_controller && mem::IsCommitted(flare_controller + 0x0Cu)
+                         ? kernel::R32(flare_controller + 4u)
+                         : 0,
+                     flare_controller && mem::IsCommitted(flare_controller + 0x0Cu)
+                         ? kernel::R32(flare_controller + 8u)
+                         : 0,
+                     flare_controller && mem::IsCommitted(flare_controller + 0x0Cu)
+                         ? kernel::R32(flare_controller + 0xCu)
+                         : 0);
+            }
             LOGE("watch: hit +%llX value %08X guest eax %08X ecx %08X edx %08X ebx %08X esi %08X edi %08X esp %08X",
                  (unsigned long long)rva, value, g.eax, g.ecx, g.edx, g.ebx, g.esi, g.edi, g.esp);
             // the writer's frame: the grid routines keep the coordinate and remainders in the first locals

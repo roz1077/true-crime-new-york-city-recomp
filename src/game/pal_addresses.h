@@ -192,6 +192,8 @@ constexpr uint32_t TC_ADDR(uint32_t usa) {
         case 0x004D48A8u: return 0x004D51A8u;
         // Manual cases: data and guest constants the symbol scanner does not alias.
         // Keep these when regenerating the table.
+        case 0x003493C0u: return 0x00349C80u;  // per-frame planar reflection counter in 0x606F0
+        case 0x0037F7B8u: return 0x00380088u;  // road reflection wetness intensity in 0x144250
         case 0x00018E46u: return 0x00018E86u;  // 0x15420 return in the 0x18C80 spawn check
         case 0x0001C8A0u: return 0x0001C8E0u;
         case 0x0001CE10u: return 0x0001CE50u;
@@ -602,3 +604,5 @@ constexpr uint32_t TC_ADDR(uint32_t usa) {
 #define __imp__sub_000BB930 __imp__sub_000BBE50
 #define sub_001707A0 sub_00170E80
 #define __imp__sub_001707A0 __imp__sub_00170E80
+#define sub_0013E5A0 sub_0013EE30
+#define __imp__sub_0013E5A0 __imp__sub_0013EE30

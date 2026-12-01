@@ -18,6 +18,22 @@ player cheats, game speed, time of day, the log and a script trace.
    build. The first developer build recompiles the game code, which takes as long as the first normal build.
 3. Run `out\build\dev\TrueCrimeNYC.exe`.
 
+Press **F3** in the game window to capture a frame on Direct3D 12 or Vulkan. Captures go into
+timestamped folders under `out\build\dev\captures` by default. Direct3D 12 saves render targets and a
+draw log. Vulkan saves a frame image and a draw log. Set `XBE_CAPTURE_DIR` before launching to override
+the directory. Relative paths are resolved from the game's install directory.
+
+For an A/B test of long dark streaks from projected shadows, set `TCNYC_CLIP_PROJECTED_SHADOWS=1`
+before launching. Both renderers then suppress the world material's subtractive shadow term outside
+the shadow texture's projection. Unset it for the baseline.
+
+On Direct3D 12, set `XBE_CAPTURE_EVERY=1` and `XBE_CAPTURE_EVERY_RT=<hex guest virtual address>`
+to save an image after each draw to one target in an F3 capture. Use the address from a normal
+capture of the same session. The regular snapshots at target switches are still included.
+Use `XBE_CAPTURE_EVERY_RT=first256` to follow the frame's first 256×256 colour target even if its guest
+address changes. Set `TCNYC_TRACE_SHADOW=1` to log the fitted projector and its light selection, and
+`TCNYC_SHADOW_NATIVE_LIGHT=1` for a comparison run using the Xbox game's own light selection.
+
 To do the same by hand, from a shell where `build.bat`'s toolchain is on `PATH`:
 
 ```bat

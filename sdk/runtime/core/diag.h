@@ -12,15 +12,20 @@ inline bool Perf() {
     return on;
 }
 
-// XBE_CAPTURE_DIR: where F3 saves a frame, empty: F3 does not capture
+// Developer frame captures default to captures/ under the install root.
+// XBE_CAPTURE_DIR can override the destination for scripted runs.
 inline const std::filesystem::path& CaptureDir() {
     static const std::filesystem::path dir = [] {
+#if defined(TCNYC_DEV_TOOLS) && TCNYC_DEV_TOOLS
 #ifdef _WIN32
         const wchar_t* v = DevWEnv(L"XBE_CAPTURE_DIR");
 #else
         const char* v = DevEnv("XBE_CAPTURE_DIR");
 #endif
-        return v ? std::filesystem::path(v) : std::filesystem::path();
+        return v && *v ? std::filesystem::path(v) : std::filesystem::path("captures");
+#else
+        return std::filesystem::path();
+#endif
     }();
     return dir;
 }

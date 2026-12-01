@@ -166,12 +166,12 @@ struct PictureLayout {
     float aspect;
     float uv[4];
 };
-inline PictureLayout LayoutPicture(Picture p, float frame_aspect) {
+inline PictureLayout LayoutPicture(Picture p, float frame_aspect, bool keep_movie_aspect = false) {
     constexpr float k4x3 = 4.0f / 3.0f, k16x9 = 16.0f / 9.0f;
     const float wide = frame_aspect < k16x9 ? frame_aspect : k16x9;
     if (frame_aspect < 1.5f || p == Picture::Unknown) return {wide, {0, 0, 1, 1}};
     if (p == Picture::Still) return {k4x3, {0, 0, 1, 1}};
-    return {frame_aspect, {0.125f, 0, 0.75f, 1}};  // the movie's 4:3 picture, stretched across the whole frame
+    return {keep_movie_aspect ? k4x3 : frame_aspect, {0.125f, 0, 0.75f, 1}};  // 4:3 pillarboxed or stretched
 }
 
 struct Surface {

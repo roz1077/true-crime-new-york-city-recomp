@@ -194,6 +194,7 @@ void GuestRunRelease();
 // Diagnostic: hardware write watchpoint on a guest address, set in every guest thread's debug registers.
 // InstallGuestWatch is safe to call repeatedly; the interval is logged by the process VEH.
 void InstallGuestWatch(uint32_t guest_addr, uint32_t len);
+void MoveGuestWatch(uint32_t guest_addr, uint32_t len);
 bool GuestWatchActive();
 uint32_t GuestWatchAddress();
 struct GuestRunScope {

@@ -425,9 +425,7 @@ bool BloomView() {
     return on;
 }
 
-// F3 captures only with diag::CaptureDir set
 bool CaptureOn() {
-    if (diag::CaptureDir().empty()) LOG_FIRST(1, "capture: set XBE_CAPTURE_DIR");
     return !diag::CaptureDir().empty();
 }
 
@@ -995,6 +993,7 @@ struct DrawTextures {
     float wide[4] = {};         // host texels per console texel of a target read into a smaller one, 0 otherwise
     float wide_rt_scale[4] = {}; // destination RT host/guest scale for adaptive sub-rect shrink widening
     float soft[4] = {};         // a shadow image read by the scene: console texels between softening taps, 0 none
+    bool shadow_border[4] = {}; // a blurred shadow image read by the scene: sample black outside [0, 1] instead of clamping
 };
 
 // what the last draw set on the command list, so the next one sets only what differs; anything else that sets them
@@ -1250,7 +1249,7 @@ private:
     void ApplyGeometryShader(D3D12_GRAPHICS_PIPELINE_STATE_DESC& d, const PsoKey& k) const;
     float TargetScale() const;   // host pixels per console pixel of the bound target, along x
     float TargetScaleY() const;  // and along y: less than TargetScale on a frame wider than the console's
-    float UiSqueeze(const State& s, const Assembled& a, const DrawTextures& stages) const;
+    float UiSqueeze(const State& s, const Assembled& a, const DrawTextures& stages, float* shift_x = nullptr) const;
     float RenderTargetShift(const State& s, const DrawShaders& sh) const;
     void FillDepthConstants(const State& s, const DrawShaders& sh, const PsoKey& k, DrawConstants& c) const;
     uint8_t* UploadVertexConstants(const State& s);
@@ -1268,7 +1267,7 @@ private:
     void SetTextureViewsAndSamplers(const State& s, const Assembled& a, DrawTextures& stages);
     uint32_t EnsureViewSet(const DrawTextures& stages);
     uint32_t EnsureStageSamplers(const State& s, const DrawTextures& stages, bool clamp);
-    void SetViewportScissor(const State& s, uint32_t gw, uint32_t gh, float squeeze);
+    void SetViewportScissor(const State& s, uint32_t gw, uint32_t gh, float squeeze, float shift_x = 0.0f);
     void SetBlendFactorStencilRef(const State& s);
     void DrawGeometry(const Assembled& a);
     // deferred scene display list, active only with TCNYC_DEFER_SCENE=1
@@ -1283,7 +1282,7 @@ private:
     void SuspendDeferredBundle();
     void CloseDeferredBatch();
     void ViewportScissorFor(const State& s, uint32_t gw, uint32_t gh, float squeeze, D3D12_VIEWPORT& vp,
-                            D3D12_RECT& rect) const;
+                            D3D12_RECT& rect, float shift_x = 0.0f) const;
     void FlushDeferredScene();
     // XBE_PERF: why the deferred scene was flushed, tallied and logged every 300 frames. Each
     // flush with AO receivers runs the whole AO chain again.
@@ -1410,6 +1409,7 @@ private:
     // colour targets drawn with a depth buffer (reflections and the frame), which are never shadow images:
     // Target::depth_frame marks them, so no per-draw set lookup is needed
     std::unordered_set<uint32_t> blurred_;  // offscreen images the game blurs into each other (the shadows)
+    std::unordered_set<uint32_t> premul_overlays_;  // offscreen overlay targets composited with k.blend == 2
     float shadow_soft_ = 0;  // console texels between the softening taps, 0 off
     void NoteShadowImage(const State& s, int stage, const Target& t, DrawTextures& stages);
     uint32_t shadow_px_ = 0;  // Shadow quality: the shadow image's side in pixels, 0 the game's (render scale)
@@ -1501,6 +1501,8 @@ private:
     uint64_t fence_value_ = 0;
     Frame frames_[kFrames];
     uint64_t frame_ = 0;
+    uint64_t world_frame_ = ~0ull;          // frame_ when full-viewport 3D gameplay geometry drew to the main target
+    mutable uint64_t menu_frame_ = ~0ull;   // frame_ when a menu backdrop or cutscene letterbox bar drew
     // texture view sets made since the descriptor ring last started over, by a hash of their resources and views, to
     // their first slot; resources freed in that time go to the frame's garbage, so no other one takes their address
     std::unordered_map<uint64_t, uint32_t> view_sets_;
@@ -1717,6 +1719,7 @@ private:
     FILE* cap_ = nullptr;
     uint32_t cap_ao_ = 0;  // AO roles/receiver decision for the draw being captured
     uint32_t cap_reports_left_ = 0;  // visibility results logged after a capture
+    uint32_t cap_first_256_ = 0;
     std::filesystem::path cap_dir_;
     uint32_t cap_i_ = 0;
     uint32_t cap_rt_ = 0;
@@ -3838,13 +3841,23 @@ void D3D12Backend::FillPipelineDesc(const PsoKey& k, ID3DBlob* vs, ID3DBlob* ps,
     d.VS = {vs->GetBufferPointer(), vs->GetBufferSize()};
     d.PS = {ps->GetBufferPointer(), ps->GetBufferSize()};
     auto& b = d.BlendState.RenderTarget[0];
-    b.BlendEnable = k.blend;
-    b.SrcBlend = Blend(k.src, false);
-    b.DestBlend = Blend(k.dst, false);
-    b.BlendOp = BlendOp(k.op);
-    b.SrcBlendAlpha = Blend(k.src, true);
-    b.DestBlendAlpha = Blend(k.dst, true);
-    b.BlendOpAlpha = BlendOp(k.op);
+    if (k.blend == 2) {
+        b.BlendEnable = TRUE;
+        b.SrcBlend = D3D12_BLEND_SRC_ALPHA;
+        b.DestBlend = D3D12_BLEND_INV_SRC_ALPHA;
+        b.BlendOp = D3D12_BLEND_OP_ADD;
+        b.SrcBlendAlpha = D3D12_BLEND_ONE;
+        b.DestBlendAlpha = D3D12_BLEND_INV_SRC_ALPHA;
+        b.BlendOpAlpha = D3D12_BLEND_OP_ADD;
+    } else {
+        b.BlendEnable = k.blend != 0;
+        b.SrcBlend = Blend(k.src, false);
+        b.DestBlend = Blend(k.dst, false);
+        b.BlendOp = BlendOp(k.op);
+        b.SrcBlendAlpha = Blend(k.src, true);
+        b.DestBlendAlpha = Blend(k.dst, true);
+        b.BlendOpAlpha = BlendOp(k.op);
+    }
     b.RenderTargetWriteMask = UINT8(k.wmask);
     d.SampleMask = UINT_MAX;
     d.BlendState.AlphaToCoverageEnable = k.a2c ? TRUE : FALSE;
@@ -3939,7 +3952,8 @@ float D3D12Backend::TargetScaleY() const {
 // would stretch, so it is drawn at 16:9 in the middle. Draws that span the whole width are pictures (a texture:
 // movies, legal and loading screens), kept at 16:9 too, or passes, which still cover the frame: fades and letterbox
 // bars (no texture) and composites of the title's own targets (bloom, blur).
-float D3D12Backend::UiSqueeze(const State& s, const Assembled& a, const DrawTextures& stages) const {
+float D3D12Backend::UiSqueeze(const State& s, const Assembled& a, const DrawTextures& stages, float* shift_x) const {
+    if (shift_x) *shift_x = 0.0f;
     constexpr float kUiAspect = 16.0f / 9.0f;
     if (!bound_rt_ || bound_rt_->gw != guest_w_ || bound_rt_->gh != guest_h_) return 1;
     if (bound_rt_->cpu && bound_rt_->scene_frame != frame_) return 1;  // over a CPU picture: the whole frame is shown at 16:9
@@ -3955,27 +3969,44 @@ float D3D12Backend::UiSqueeze(const State& s, const Assembled& a, const DrawText
                              s.viewport.h < guest_h_ - 1;
         return preview ? squeeze : 1.0f;
     }
-    // the horizontal extent of the positions (register 0), from the converted vertices or the stream
-    float lo = 1e30f, hi = -1e30f;
+    // the horizontal and vertical extent of the positions (register 0), from the converted vertices or the stream
+    float lo = 1e30f, hi = -1e30f, y_lo = 1e30f, y_hi = -1e30f;
     if (!a.vertices.empty()) {
         uint32_t n = 0;
         for (int r = 0; r < 16; r++) n += (a.regs >> r) & 1;
         for (size_t v = 0; n && v + 1 <= a.vertices.size() / (n * 4); v++) {
-            lo = std::min(lo, a.vertices[v * n * 4]);
-            hi = std::max(hi, a.vertices[v * n * 4]);
+            const float x = a.vertices[v * n * 4];
+            const float y = a.vertices[v * n * 4 + 1];
+            lo = std::min(lo, x);
+            hi = std::max(hi, x);
+            y_lo = std::min(y_lo, y);
+            y_hi = std::max(y_hi, y);
         }
     } else {
         const VertexElement& e = a.elements[0];
         const VertexBuffer& b = a.buffers[e.buffer];
-        for (uint32_t v = 0; b.src && b.stride && size_t(v) * b.stride + e.offset + 4 <= b.bytes; v++) {
-            float x;
-            std::memcpy(&x, b.src + size_t(v) * b.stride + e.offset, 4);
-            lo = std::min(lo, x);
-            hi = std::max(hi, x);
+        for (uint32_t v = 0; b.src && b.stride && size_t(v) * b.stride + e.offset + 8 <= b.bytes; v++) {
+            float xy[2];
+            std::memcpy(xy, b.src + size_t(v) * b.stride + e.offset, 8);
+            lo = std::min(lo, xy[0]);
+            hi = std::max(hi, xy[0]);
+            y_lo = std::min(y_lo, xy[1]);
+            y_hi = std::max(y_hi, xy[1]);
         }
     }
     const bool full_width = lo <= 0.5f && hi >= float(guest_w_) - 0.5f;
-    if (!full_width) return squeeze;
+    if (!full_width) {
+        if ((hi - lo) > float(guest_w_) * 0.55f && (y_hi - y_lo) > float(guest_h_) * 0.35f) menu_frame_ = frame_;
+        const bool in_menu = menu_frame_ == frame_ || (frame_ > 0 && menu_frame_ == frame_ - 1);
+        if (shift_x && render_.ultrawide_hud_edges && world_frame_ == frame_ && !in_menu) {
+            const bool bottom_glyph = (hi - lo) < 24.0f && (y_hi - y_lo) < 34.0f && y_lo > float(guest_h_) * 0.80f;
+            if (!bottom_glyph) {
+                if (hi <= float(guest_w_) * 0.365f) *shift_x = -(1.0f - squeeze);
+                else if (lo >= float(guest_w_) * 0.70f) *shift_x = 1.0f - squeeze;
+            }
+        }
+        return squeeze;
+    }
     const bool picture = stages.res[0] && !stages.rt[0];
     return picture ? squeeze : 1.0f;
 }
@@ -4882,8 +4913,11 @@ void D3D12Backend::NoteShadowImage(const State& s, int stage, const Target& t, D
         if (shadow_maps_.insert(t.data).second)
             LOGR("d3d12: shadow image %ux%u at %08X in frame %llu", t.gw, t.gh, t.data,
                  static_cast<unsigned long long>(frame_));
-        // softness only on images the game blurs (the shadows), not the road markings it projects the same way
-        if (shadow_soft_ > 0 && t.gw && blurred_.count(t.data)) stages.soft[stage] = shadow_soft_;
+        // softness and border clipping only on images the game blurs (the shadows), not the road markings it projects
+        if (blurred_.count(t.data)) {
+            stages.shadow_border[stage] = true;
+            if (shadow_soft_ > 0 && t.gw) stages.soft[stage] = shadow_soft_;
+        }
         return;
     }
     // a pass from one same-sized offscreen image into another: the shadow blur
@@ -4892,10 +4926,13 @@ void D3D12Backend::NoteShadowImage(const State& s, int stage, const Target& t, D
     if (blur) {
         blurred_.insert(t.data);
         blurred_.insert(draw_rt_->data);
+        if (shadow_maps_.count(t.data) && shadow_maps_.insert(draw_rt_->data).second)
+            LOGR("d3d12: shadow blur image %ux%u at %08X in frame %llu", draw_rt_->gw, draw_rt_->gh, draw_rt_->data,
+                 static_cast<unsigned long long>(frame_));
+        if (shadow_maps_.count(draw_rt_->data) && shadow_maps_.insert(t.data).second)
+            LOGR("d3d12: shadow source image %ux%u at %08X in frame %llu", t.gw, t.gh, t.data,
+                 static_cast<unsigned long long>(frame_));
     }
-    if (blur && shadow_maps_.count(t.data) && shadow_maps_.insert(draw_rt_->data).second)
-        LOGR("d3d12: shadow blur image %ux%u at %08X in frame %llu", draw_rt_->gw, draw_rt_->gh, draw_rt_->data,
-             static_cast<unsigned long long>(frame_));
 }
 
 ID3D12Resource* D3D12Backend::BindTargetTexture(const State& s, int stage, const TextureDesc& d, Target& t, bool box,
@@ -4918,6 +4955,7 @@ ID3D12Resource* D3D12Backend::BindTargetTexture(const State& s, int stage, const
     bool feedback = &t == draw_rt_;
     stages.rt[stage] = true;
     info.flags |= kTexTarget;
+    if (!t.depth && premul_overlays_.count(t.data)) info.flags |= kTexUnpremul;
     if (!t.depth && LatchCpuWrite(t)) {
         Surface su;
         su.header = s.textures[size_t(stage)];
@@ -5310,6 +5348,14 @@ D3D12_SAMPLER_DESC StageSampler(const State& s, int i, const DrawTextures& stage
     static const bool force_mip0 = DevEnv("XBE_FORCE_MIP0") != nullptr;  // diagnostic: top level only
     if (force_mip0) sd.MaxLOD = sd.MinLOD;
     Color(t[kTssBorderColor], sd.BorderColor);
+    if (stages.shadow_border[i]) {
+        // The title clears a 1-console-texel black border with LINELIST draws so CLAMP reads black outside [0, 1].
+        // On upscaled shadow targets 1-host-pixel lines leave outer host texels uncleared, and softness taps reach
+        // past the edge; use a transparent-black border so shadows never smear across walls or roads.
+        if (sd.AddressU == D3D12_TEXTURE_ADDRESS_MODE_CLAMP) sd.AddressU = D3D12_TEXTURE_ADDRESS_MODE_BORDER;
+        if (sd.AddressV == D3D12_TEXTURE_ADDRESS_MODE_CLAMP) sd.AddressV = D3D12_TEXTURE_ADDRESS_MODE_BORDER;
+        sd.BorderColor[0] = sd.BorderColor[1] = sd.BorderColor[2] = sd.BorderColor[3] = 0.0f;
+    }
     if (stages.info[i].shadow) {
         // the console tests texel OP r, D3D12 tests r OP texel; with both reversed (g_reversed_depth) it is the same OP
         sd.Filter = lin(min) || lin(mag) ? D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT
@@ -5553,6 +5599,19 @@ void D3D12Backend::BuildPipelineKey(const State& s, const Assembled& a, uint64_t
     k.samples = target ? target->res->GetDesc().SampleDesc.Count : 1;
     k.rtfmt = bound_rt_ ? bound_rt_->fmt : 0;
     KeyBlend(s, k);
+    // The road-marking/pothole overlay target (a non-blurred square colour target in shadow_maps_) draws overlapping
+    // alpha-tested decals with blending off, so faint fringes bite jagged holes out of crosswalks. Composite with
+    // separate RGB/Alpha OVER blending so overlapping road decals blend cleanly without dropping alpha.
+    const bool real_atest = SimpleState(s, kMAlphaTestEnable) && SimpleState(s, kMAlphaFunc) != 0x207;
+    if (!k.blend && bound_rt_ && !bound_ds_ && shadow_maps_.count(bound_rt_->data) && !blurred_.count(bound_rt_->data) &&
+        real_atest && s.textures[0]) {
+        k.blend = 2;
+        k.src = k.dst = k.op = 0;
+        premul_overlays_.insert(bound_rt_->data);
+    } else if (!k.blend && bound_rt_ && a.topology == Topology::Triangles && !real_atest && !s.textures[0]) {
+        premul_overlays_.erase(bound_rt_->data);
+        blurred_.erase(bound_rt_->data);
+    }
     k.motion = bound_rt_ && bound_motion_ ? kMotionBound : 0;
     if (k.motion && motion_format_ == kMotionReactiveFormat) k.motion |= kMotionReactiveFormatBit;
     // alpha-tested cut-outs (fences, leaves, wires) get coverage from their alpha under MSAA, so their edges are
@@ -6159,7 +6218,7 @@ void D3D12Backend::SetTextureViewsAndSamplers(const State& s, const Assembled& a
 // that clip, rather than intersecting it (XDK 5849 SetScissors, 0x2B8F0F..0x2B9059).
 // The locker preview deliberately draws above its viewport through a larger scissor.
 void D3D12Backend::ViewportScissorFor(const State& s, uint32_t gw, uint32_t gh, float squeeze, D3D12_VIEWPORT& vp,
-                                      D3D12_RECT& rect) const {
+                                      D3D12_RECT& rect, float shift_x) const {
     float W = float(bound_rt_ ? bound_rt_->w : bound_ds_->w);
     float H = float(bound_rt_ ? bound_rt_->h : bound_ds_->h);
     vp = D3D12_VIEWPORT{0, 0, W, H, 0, 1};
@@ -6175,8 +6234,8 @@ void D3D12Backend::ViewportScissorFor(const State& s, uint32_t gw, uint32_t gh, 
         y1 = LONG(s.scissors[3] * sy);
     }
     if (squeeze < 1.0f) {
-        // Preserve the guest clip after moving the HUD into the centered 16:9 region.
-        const float inset = W * (1.0f - squeeze) * 0.5f;
+        // Preserve the guest clip after moving the HUD into the centered or edge-anchored 16:9 region.
+        const float inset = W * (1.0f - squeeze + shift_x) * 0.5f;
         x0 = LONG(std::ceil(inset + std::clamp(x0, 0L, LONG(W)) * squeeze));
         x1 = LONG(std::ceil(inset + std::clamp(x1, 0L, LONG(W)) * squeeze));
     }
@@ -6184,10 +6243,10 @@ void D3D12Backend::ViewportScissorFor(const State& s, uint32_t gw, uint32_t gh, 
                       std::clamp<LONG>(x1, 0, LONG(W)), std::clamp<LONG>(y1, 0, LONG(H))};
 }
 
-void D3D12Backend::SetViewportScissor(const State& s, uint32_t gw, uint32_t gh, float squeeze) {
+void D3D12Backend::SetViewportScissor(const State& s, uint32_t gw, uint32_t gh, float squeeze, float shift_x) {
     D3D12_VIEWPORT vp;
     D3D12_RECT rect;
-    ViewportScissorFor(s, gw, gh, squeeze, vp, rect);
+    ViewportScissorFor(s, gw, gh, squeeze, vp, rect, shift_x);
     bool same = binds_.rasterizer && !std::memcmp(&vp, &binds_.viewport, sizeof(vp)) &&
                 !std::memcmp(&rect, &binds_.scissor, sizeof(rect));
     if (same) return;
@@ -6493,11 +6552,15 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t 
     if (!AssembleDraw(s, prim, start, count, indices, a)) return;
 
     // Cutscene bars: the title draws the 3D scene full frame and covers a cinematic crop with two flat quads.
-    // Skipping them shows the whole picture (the option is off by default).
-    if (render_.remove_cutscene_bars && s.rt.data) {
+    // Skipping them shows the whole picture (the option is off by default). Also mark menu_frame_ so the
+    // title/main menu and cutscene overlays never split under ultrawide_hud_edges.
+    if ((render_.remove_cutscene_bars || render_.ultrawide_hud_edges) && s.rt.data) {
         uint32_t gw = 0, gh = 0;
         SurfaceSize(s.rt, gw, gh);
-        if (gw == guest_w_ && gh == guest_h_ && LetterboxBar(a, gw, gh)) return;
+        if (gw == guest_w_ && gh == guest_h_ && LetterboxBar(a, gw, gh)) {
+            menu_frame_ = frame_;
+            if (render_.remove_cutscene_bars) return;
+        }
     }
 
     // The full-size scene colour target is the only one whose draws are recorded. Queries,
@@ -6603,7 +6666,9 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t 
         // the viewport and scissor SetViewportScissor will compute: a batch shares them
         GuestExtent vsize;
         SurfaceSize(bound_rt_ ? s.rt : s.zs, vsize.w, vsize.h);
-        ViewportScissorFor(s, vsize.w, vsize.h, UiSqueeze(s, a, stages), defer_vp, defer_rect);
+        float defer_shift_x = 0.0f;
+        const float defer_squeeze = UiSqueeze(s, a, stages, &defer_shift_x);
+        ViewportScissorFor(s, vsize.w, vsize.h, defer_squeeze, defer_vp, defer_rect, defer_shift_x);
     }
     if (defer_now && !BeginDeferredBundle(stages, opaque, world, defer_vp, defer_rect)) {
         defer_now = false;
@@ -6828,12 +6893,17 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t 
         PerfScope perf_fill{g_perf.fill};
         c.tscale[0] = TargetScale();
     c.tscale[1] = TargetScaleY();
-    c.tscale[2] = UiSqueeze(s, a, stages);
+    float ui_shift_x = 0.0f;
+    c.tscale[2] = UiSqueeze(s, a, stages, &ui_shift_x);
+    c.ext[2] = ui_shift_x;
     c.tscale[3] = ShadowSpacing(render_.shadow_softness);
     // the frame's size when the draw targets the frame, for RegionClip's full-frame composites
     const bool frame = bound_rt_ && bound_rt_->gw == guest_w_ && bound_rt_->gh == guest_h_;
     RegionClip(a, stages, frame ? guest_w_ : 0, frame ? guest_h_ : 0, c);
-    if (bound_rt_ && !a.pretransformed) bound_rt_->scene_frame = frame_;
+    if (bound_rt_ && !a.pretransformed) {
+        bound_rt_->scene_frame = frame_;
+        if (frame && s.viewport.w >= guest_w_ - 1 && s.viewport.h >= guest_h_ - 1) world_frame_ = frame_;
+    }
     // Distance blur uses this frame's full-size scene depth, multisampled or not; Blit picks the
     // view from the resource. Scene-time AO supports both sample counts.
     const bool depth_available = bound_ds_ && bound_ds_->res;
@@ -6900,7 +6970,7 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t 
     }
     {
         PerfScope perf_raster{g_perf.raster};
-        SetViewportScissor(s, size.w, size.h, c.tscale[2]);
+        SetViewportScissor(s, size.w, size.h, c.tscale[2], c.ext[2]);
         SetBlendFactorStencilRef(s);
     }
 
@@ -8258,6 +8328,7 @@ void D3D12Backend::StartCapture() {
     cap_ = _wfopen((cap_dir_ / "frame.txt").c_str(), L"w");
     g_capture_caller_enabled.store(true, std::memory_order_relaxed);
     cap_i_ = cap_rt_ = 0;
+    cap_first_256_ = 0;
     cap_seen_.clear();
     cap_sh_.clear();
 }
@@ -8304,7 +8375,7 @@ void D3D12Backend::BlitFrame(Target& t, ID3D12Resource* aa) {
     t.scene_frame = ~0ull;
     float uv[4] = {0, 0, 1, 1};
     if (t.picture) {
-        const PictureLayout l = LayoutPicture(t.picture_kind, aspect);
+        const PictureLayout l = LayoutPicture(t.picture_kind, aspect, render_.fmv_keep_aspect);
         aspect = l.aspect;
         std::copy(l.uv, l.uv + 4, uv);
         // in widescreen the legal screen is written 0x54 bytes (21 pixels at 640 wide) left of centre: sample that
@@ -9672,8 +9743,9 @@ void D3D12Backend::UpscaleAndSharpen(ID3D12Resource*& color, DXGI_FORMAT& fmt, u
 }
 
 bool D3D12Backend::EnsureAoHalf(uint32_t w, uint32_t h) {
-    const uint32_t aw = render_.ao == 1 ? std::max(1u, w / 2) : std::max(1u, w);
-    const uint32_t ah = render_.ao == 1 ? std::max(1u, h / 2) : std::max(1u, h);
+    const uint32_t div = render_.ao == 3 ? 4u : render_.ao == 1 ? 2u : 1u;
+    const uint32_t aw = std::max(1u, w / div);
+    const uint32_t ah = std::max(1u, h / div);
     if (ao_half_ && ao_half_w_ == aw && ao_half_h_ == ah) return true;
     if (ao_half_) {
         // still named by commands in flight or already recorded; release it with the frame
@@ -10819,7 +10891,16 @@ void D3D12Backend::CapStep(const Surface& rt) {
     uint32_t d = rt.header ? mem::VirtualFromPhysical(rt.data) : 0;
     // XBE_CAPTURE_EVERY=<n>: also save the current target every n draws, to find the draw that changes it
     static const uint32_t every = [] { const char* v = DevEnv("XBE_CAPTURE_EVERY"); return v ? uint32_t(std::atoi(v)) : 0u; }();
-    if (every && d == cap_rt_ && cap_i_ && cap_i_ % every == 0) {
+    // "first256" follows the raw shadow target across runs without a fixed guest address.
+    static const char* const every_target = DevEnv("XBE_CAPTURE_EVERY_RT");
+    static const bool first_256 = every_target && std::strcmp(every_target, "first256") == 0;
+    static const uint32_t every_rt = every_target ? uint32_t(std::strtoul(every_target, nullptr, 16)) : 0u;
+    if (every && first_256 && d && !cap_first_256_) {
+        if (const Target* target = FindTarget(rt, false); target && target->gw == 256 && target->gh == 256)
+            cap_first_256_ = d;
+    }
+    const bool selected = first_256 ? d && d == cap_first_256_ : !every_rt || d == every_rt;
+    if (every && selected && d == cap_rt_ && cap_i_ && cap_i_ % every == 0) {
         if (Target* cur = FindTargetByData(cap_rt_, false)) {
             char name[32];
             snprintf(name, sizeof(name), "%04u_%08X_s", cap_i_, cap_rt_);

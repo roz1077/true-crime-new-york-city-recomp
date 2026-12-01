@@ -171,12 +171,45 @@ struct EvenQuotas {
         return saved[i] > 0 && int8_t(X86_MEM8(game + 0x27A0 + i * 0x14 + 2)) >= 0;
     }
 };
+// Ultrawide crowd cone: sub_001B4F20 transforms pedestrian positions and spawn candidates by the
+// renderer's view matrix (kRenderer + 0xD0 = 0x36FF50) and skips/despawns any entry where
+// vz <= |vx| (a hardcoded +/-45 deg horizontal cone). On ultrawide displays (aspect > 16:9),
+// temporarily scale the view matrix's X column by (16/9) / aspect so pedestrians spawn, stay
+// loaded, and upgrade to full models all the way to the ultrawide screen edges.
+struct WideCrowdCone {
+    uint8_t *base;
+    float saved[4] = {};
+    bool active = false;
+    static constexpr uint32_t kViewMatrix = TC_ADDR(0x36FE80) + 0xD0;
+    explicit WideCrowdCone(uint8_t *b) : base(b) {
+        constexpr float kWideAspect = 16.0f / 9.0f;
+        const float aspect = app::AspectRatio();
+        if (aspect <= kWideAspect + 1e-3f) return;
+        const float scale = kWideAspect / aspect;
+        for (uint32_t row = 0; row < 4; ++row) {
+            const uint32_t addr = kViewMatrix + row * 0x10;
+            if (!mem::IsCommitted(addr + 3)) return;
+            std::memcpy(&saved[row], base + addr, 4);
+        }
+        for (uint32_t row = 0; row < 4; ++row) {
+            const float widened = saved[row] * scale;
+            std::memcpy(base + kViewMatrix + row * 0x10, &widened, 4);
+        }
+        active = true;
+    }
+    ~WideCrowdCone() {
+        if (!active) return;
+        for (uint32_t row = 0; row < 4; ++row)
+            std::memcpy(base + kViewMatrix + row * 0x10, &saved[row], 4);
+    }
+};
 } // namespace
 
 
 X86_EXTERN_FUNC(__imp__sub_001B4F20);
 X86_FUNC(sub_001B4F20) {
     EvenQuotas even(base);
+    WideCrowdCone wide(base);
     __imp__sub_001B4F20(ctx, base);
 }
 

@@ -280,6 +280,30 @@ HleRunScope::~HleRunScope() {
 namespace {
 std::atomic<uint32_t> g_watch_addr{0};
 std::atomic<uint32_t> g_watch_len{0};
+std::atomic<uint32_t> g_watch_generation{0};
+
+uint64_t WatchDr7(uint64_t dr7, uint32_t len) {
+    dr7 |= 0x1ull;                                   // L0: local enable for DR0
+    dr7 = (dr7 & ~0x30000ull) | 0x10000ull;          // RW0 = write
+    const uint64_t length = len >= 8 ? 2 : len >= 4 ? 3 : len >= 2 ? 1 : 0;
+    return (dr7 & ~0xC0000ull) | (length << 18);     // LEN0
+}
+
+// The caller is a guest thread: arm its own debug register now, before the helper thread has
+// had time to suspend it. This catches a write made later in the same guest frame.
+void ApplyWatchToCurrentThread(uint32_t guest_addr, uint32_t len) {
+#ifdef _WIN32
+    if (!guest_addr) return;
+    CONTEXT c{};
+    c.ContextFlags = CONTEXT_DEBUG_REGISTERS;
+    HANDLE self = GetCurrentThread();
+    if (!GetThreadContext(self, &c)) return;
+    c.Dr0 = reinterpret_cast<uintptr_t>(g_base) + guest_addr;
+    c.Dr6 = 0;
+    c.Dr7 = WatchDr7(c.Dr7, len);
+    SetThreadContext(self, &c);
+#endif
+}
 
 void ApplyWatchToHostThread(const ThreadRef& thread, uint32_t guest_addr, uint32_t len) {
     const uint32_t host_tid = thread->host_tid.load();
@@ -303,10 +327,7 @@ void ApplyWatchToHostThread(const ThreadRef& thread, uint32_t guest_addr, uint32
     if (GetThreadContext(h, &c)) {
         c.Dr0 = reinterpret_cast<uintptr_t>(g_base) + guest_addr;
         c.Dr6 = 0;
-        c.Dr7 |= 0x1ull;                                   // L0: local enable for DR0
-        c.Dr7 = (c.Dr7 & ~0x30000ull) | 0x10000ull;        // RW0 = write
-        const uint64_t length = len >= 8 ? 2 : len >= 4 ? 3 : len >= 2 ? 1 : 0;
-        c.Dr7 = (c.Dr7 & ~0xC0000ull) | (length << 18);    // LEN0
+        c.Dr7 = WatchDr7(c.Dr7, len);
         SetThreadContext(h, &c);
     }
     ResumeThread(h);
@@ -331,13 +352,37 @@ void InstallGuestWatch(uint32_t guest_addr, uint32_t len) {
     if (!guest_addr || g_watch_addr.load() != 0) return;
     g_watch_addr = guest_addr;
     g_watch_len = len;
-    std::thread([guest_addr, len] {
+    const uint32_t generation = g_watch_generation.fetch_add(1) + 1;
+    ApplyWatchToCurrentThread(guest_addr, len);
+    std::thread([guest_addr, len, generation] {
         // let the calling thread leave this function before it is suspended
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        if (g_watch_generation.load() != generation || g_watch_addr.load() != guest_addr) return;
         for (const ThreadRef& t : Threads()) {
             ApplyWatchToHostThread(t, guest_addr, len);
         }
         LOGR("watch: hardware write watchpoint on guest %08X (%u bytes)", guest_addr, len);
+    }).detach();
+#endif
+}
+
+// Diagnostic: retarget an already installed watch. Used when the object being watched is
+// allocated after the first install (the gameplay camera is rebuilt on a level change).
+void MoveGuestWatch(uint32_t guest_addr, uint32_t len) {
+#ifdef _WIN32
+    if (!guest_addr) return;
+    g_watch_addr = guest_addr;
+    g_watch_len = len;
+    const uint32_t generation = g_watch_generation.fetch_add(1) + 1;
+    ApplyWatchToCurrentThread(guest_addr, len);
+    std::thread([guest_addr, len, generation] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        // a later move won the race; its own helper thread applies the final address
+        if (g_watch_generation.load() != generation || g_watch_addr.load() != guest_addr) return;
+        for (const ThreadRef& t : Threads()) {
+            ApplyWatchToHostThread(t, guest_addr, len);
+        }
+        LOGR("watch: hardware write watchpoint moved to guest %08X (%u bytes)", guest_addr, len);
     }).detach();
 #endif
 }

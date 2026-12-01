@@ -145,11 +145,11 @@ void LoadOcclusionSettings(Settings& settings, const toml::table& table) {
     if (table["ao"].is_boolean()) {
         settings.ao = table["ao"].value_or(false) ? 2u : 0u;
     } else {
-        settings.ao = uint32_t(std::clamp<int64_t>(table["ao"].value_or(int64_t(settings.ao)), 0, 2));
+        settings.ao = uint32_t(std::clamp<int64_t>(table["ao"].value_or(int64_t(settings.ao)), 0, 3));
     }
     const auto default_quality = int64_t(settings.ao ? settings.ao : settings.ao_quality);
     settings.ao_method = uint32_t(std::clamp<int64_t>(table["ao_method"].value_or(int64_t(settings.ao_method)), 0, 1));
-    settings.ao_quality = uint32_t(std::clamp<int64_t>(table["ao_quality"].value_or(default_quality), 1, 2));
+    settings.ao_quality = uint32_t(std::clamp<int64_t>(table["ao_quality"].value_or(default_quality), 1, 3));
     if (settings.ao) settings.ao = settings.ao_quality;
 }
 

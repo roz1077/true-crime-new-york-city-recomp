@@ -12,6 +12,7 @@
 //  - occlusion queries stay pending, as the headless backend leaves them
 #include <algorithm>
 #include "core/dev_env.h"
+#include "core/diag.h"
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -1016,7 +1017,7 @@ private:
     Target* EnsureTarget(const Surface& s, bool depth, bool shadow_match = false);
     Target* TargetAt(uint32_t data, bool depth, bool newest);
     // the newest target at an address, from a generation-keyed index instead of a scan of targets_
-    Target* NewestTarget(uint32_t data, bool depth);
+    Target* NewestTarget(const Surface& surface, bool depth);
     bool ReadTarget(Target* t);
     void DumpTexture(const Tex* t);
     bool UploadTarget(Target* t);
@@ -1068,14 +1069,15 @@ private:
     std::array<PaletteMemo, 4> palette_memos_{};
     const uint32_t* ReadStagePalette(const State& s, int stage, const TextureDesc& desc, uint32_t& va,
                                      uint64_t& hash);
-    VkSampler EnsureSampler(const State& s, int stage, const TexInfo& info, bool clamp, uint32_t levels);
+    VkSampler EnsureSampler(const State& s, int stage, const TexInfo& info, bool clamp, uint32_t levels,
+                            bool shadow_border = false);
     void WriteGuestPixels(Target* t, const uint8_t* src, uint32_t src_w, uint32_t src_h, uint32_t pitch);
 
     // constants
     void FillConstants(const State& s, const PixelKey& pk, const std::array<TexInfo, 4>& info, bool prog,
                        bool fixed_transform, const GuestExtent& size, DrawConstants& c);
     float UiSqueeze(const State& s, const Assembled& a, const std::array<TexInfo, 4>& info,
-                    const std::array<Tex*, 4>& tex, const Target* rt) const;
+                    const std::array<Tex*, 4>& tex, const Target* rt, float* shift_x = nullptr) const;
 
     uint32_t width_ = 0, height_ = 0;
     VkSampleCountFlags scene_fp16_samples_ = 0;
@@ -1105,6 +1107,7 @@ private:
     // colour targets drawn with a depth buffer (reflections and the frame), which are never shadow images:
     // Target::depth_frame marks them, so no per-draw set lookup is needed
     std::unordered_set<uint32_t> blurred_;  // offscreen images the game blurs into each other (the shadows)
+    std::unordered_set<uint32_t> premul_overlays_;  // offscreen overlay targets composited with k.blend == 2
     bool NoteShadowImage(const State& s, int stage, const Target& t);
     float WantScale(uint32_t data, bool depth, bool shadow_match = false) const {
         (void)depth;
@@ -1452,6 +1455,9 @@ private:
     std::vector<VkClearRect> clear_area_;  // Clear's rects, reused between calls
     bool scene_dof_ = false;
     bool remove_cutscene_bars_ = false;  // app::Settings::remove_cutscene_bars for this frame
+    bool ultrawide_hud_edges_ = false;   // app::Settings::ultrawide_hud_edges for this frame
+    uint64_t world_frame_ = ~0ull;       // frames_ + 1 when full-viewport 3D gameplay geometry drew to the main target
+    mutable uint64_t menu_frame_ = ~0ull; // frames_ + 1 when a menu backdrop or cutscene letterbox bar drew
 
     // NOOVERWRITE locks: a small ring of finished copies, delivered without waiting for the GPU
     struct LateSlot {
@@ -1858,10 +1864,12 @@ private:
     FILE* draw_log_ = nullptr;
     unsigned long long draw_log_n_ = 0;
     bool trace_ = false;
+    bool capture_frame_ = false;
     bool trace_present_ = true;
     bool dump_targets_ = false;
     bool dump_now_ = false;
     uint32_t dump_frame_ = 0;
+    std::filesystem::path capture_output_dir_;
     std::string dump_prefix_ = "target";  // mid-frame dumps name themselves
     std::vector<uint32_t> dump_tex_list_;
     std::unordered_set<uint32_t> frame_tex_;
@@ -4949,6 +4957,7 @@ void VulkanBackend::ResetFrame() {
     ResetDeferred(settings.ao);
     scene_dof_ = settings.dof;
     remove_cutscene_bars_ = settings.remove_cutscene_bars;
+    ultrawide_hud_edges_ = settings.ultrawide_hud_edges;
     scene_depth_.clear();
     // the last frame's GPU work is done (present waited on the fence): pack images and late-lock
     // buffers released earlier can go now
@@ -4984,7 +4993,7 @@ void VulkanBackend::ResetFrame() {
         if (memory) vkFreeMemory(device_, memory, nullptr);
     }
     late_retired_.clear();
-    if (trace_) frame_tex_.clear();
+    if (trace_ || capture_frame_) frame_tex_.clear();
     query_next_ = 0;
     counted_.clear();
     query_reset_ = true;
@@ -5752,8 +5761,9 @@ bool VulkanBackend::EnsureAoDepth(uint32_t w, uint32_t h, uint32_t samples) {
 }
 
 bool VulkanBackend::EnsureAoHalf(uint32_t w, uint32_t h) {
-    const uint32_t aw = ao_mode_ == 1 ? std::max(1u, w / 2) : std::max(1u, w);
-    const uint32_t ah = ao_mode_ == 1 ? std::max(1u, h / 2) : std::max(1u, h);
+    const uint32_t div = ao_mode_ == 3 ? 4u : ao_mode_ == 1 ? 2u : 1u;
+    const uint32_t aw = std::max(1u, w / div);
+    const uint32_t ah = std::max(1u, h / div);
     if (ao_half_.image && ao_half_.w == aw && ao_half_.h == ah) return true;
     if (ao_half_.image) {
         EndRecord(true);
@@ -7103,13 +7113,23 @@ bool VulkanBackend::CreatePipeline(const PsoKey& k, VkShaderModule vs, VkShaderM
     ds.back = ds.front;
 
     VkPipelineColorBlendAttachmentState cb{};
-    cb.blendEnable = k.blend;
-    cb.srcColorBlendFactor = BlendFactor(k.src, false);
-    cb.dstColorBlendFactor = BlendFactor(k.dst, false);
-    cb.colorBlendOp = BlendOp(k.op);
-    cb.srcAlphaBlendFactor = BlendFactor(k.src, true);
-    cb.dstAlphaBlendFactor = BlendFactor(k.dst, true);
-    cb.alphaBlendOp = BlendOp(k.op);
+    if (k.blend == 2) {
+        cb.blendEnable = VK_TRUE;
+        cb.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+        cb.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        cb.colorBlendOp = VK_BLEND_OP_ADD;
+        cb.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+        cb.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        cb.alphaBlendOp = VK_BLEND_OP_ADD;
+    } else {
+        cb.blendEnable = k.blend != 0;
+        cb.srcColorBlendFactor = BlendFactor(k.src, false);
+        cb.dstColorBlendFactor = BlendFactor(k.dst, false);
+        cb.colorBlendOp = BlendOp(k.op);
+        cb.srcAlphaBlendFactor = BlendFactor(k.src, true);
+        cb.dstAlphaBlendFactor = BlendFactor(k.dst, true);
+        cb.alphaBlendOp = BlendOp(k.op);
+    }
     cb.colorWriteMask = k.wmask & 0xF;
     // TAA's motion attachment: written as is by the draws that have motion, left alone by every other
     VkPipelineColorBlendAttachmentState cbs[2] = {cb, {}};
@@ -7400,7 +7420,11 @@ Target* VulkanBackend::TargetAt(uint32_t data, bool depth, bool newest) {
 // The draw path's "newest target at this address", from an index instead of a walk of targets_. The index is
 // rebuilt when a target is created or dropped (targets_gen_) and at most once a frame, since a target's
 // last_use moves as it is bound and sampled.
-Target* VulkanBackend::NewestTarget(uint32_t data, bool depth) {
+Target* VulkanBackend::NewestTarget(const Surface& surface, bool depth) {
+    if (!surface.data) return nullptr;
+    // Surface::data is a guest physical address. The target index uses the
+    // virtual address from DescribeSurface, as EnsureTarget does.
+    const uint32_t data = mem::VirtualFromPhysical(surface.data);
     if (newest_index_gen_ != targets_gen_ || newest_index_frame_ != frames_) {
         newest_colour_.clear();
         newest_depth_.clear();
@@ -7927,15 +7951,13 @@ bool VulkanBackend::ReadTarget(Target* t) {
     const auto converted = fp16 ? SceneToBgra(map, t->w, t->h) : std::vector<uint8_t>{};
     const auto* pixels = fp16 ? converted.data() : static_cast<const uint8_t*>(map);
     if (dump_targets_ && dump_now_ && !t->depth) {
-        std::error_code ec;
-        std::filesystem::create_directories(app::ExeDir() / "logs", ec);
         char name[64];
         std::snprintf(name, sizeof(name), "%s_%u_%08X.tga", dump_prefix_.c_str(), dump_frame_, t->data);
         // keep alpha: the light/reflection composites blend by the scene's destination alpha
         if (fp16 || t->format == VK_FORMAT_B8G8R8A8_UNORM)
-            WriteRgbaTga((app::ExeDir() / "logs" / name).string().c_str(), pixels, t->w, t->h, row);
+            WriteRgbaTga((capture_output_dir_ / name).string().c_str(), pixels, t->w, t->h, row);
         else
-            WriteSwapTga((app::ExeDir() / "logs" / name).string().c_str(), static_cast<const uint8_t*>(map), t->w,
+            WriteSwapTga((capture_output_dir_ / name).string().c_str(), static_cast<const uint8_t*>(map), t->w,
                          t->h, t->format, HdrOutput::Off, 200.0f);
     }
     WriteGuestPixels(t, pixels, t->w, t->h, row);
@@ -7972,11 +7994,9 @@ void VulkanBackend::DumpTexture(const Tex* t) {
         LOGR("linux: dump tex %08X empty fmt %02X", t->data, d.format);
         return;
     }
-    std::error_code ec;
-    std::filesystem::create_directories(app::ExeDir() / "logs", ec);
     char name[64];
     std::snprintf(name, sizeof(name), "tex_%u_%08X", dump_frame_, t->data);
-    const std::string base = (app::ExeDir() / "logs" / name).string();
+    const std::string base = (capture_output_dir_ / name).string();
     if (f.compressed) {
         if (FILE* file = std::fopen((base + ".bin").c_str(), "wb")) {
             std::fwrite(px.data(), 1, px.size(), file);
@@ -8660,7 +8680,8 @@ void VulkanBackend::UploadTexture(Tex* t, const TextureDesc& d, const uint32_t* 
     tex_uploads_++;
 }
 
-VkSampler VulkanBackend::EnsureSampler(const State& s, int stage, const TexInfo& info, bool clamp, uint32_t levels) {
+VkSampler VulkanBackend::EnsureSampler(const State& s, int stage, const TexInfo& info, bool clamp, uint32_t levels,
+                                       bool shadow_border) {
     const auto& t = s.tss[size_t(stage)];
     const uint32_t mag = t[kTssMagFilter], min = t[kTssMinFilter], mip = t[kTssMipFilter];
     auto lin = [](uint32_t f) { return f >= kTexfLinear; };
@@ -8678,19 +8699,28 @@ VkSampler VulkanBackend::EnsureSampler(const State& s, int stage, const TexInfo&
     const uint32_t max_an = sampler_anisotropy_ ? uint32_t(std::max(1.0f, max_anisotropy_)) : 1;
     an = std::min<uint32_t>(an, max_an);
 
+    uint32_t addr_u = clamp && t[kTssAddressU] == 1 ? 3u : t[kTssAddressU];
+    uint32_t addr_v = clamp && t[kTssAddressV] == 1 ? 3u : t[kTssAddressV];
+    uint32_t border_color = t[kTssBorderColor];
+    if (shadow_border) {
+        // See d3d12.cpp StageSampler: transparent-black border prevents upscaled shadow-edge smearing.
+        if (addr_u == 3u || addr_u == 5u) addr_u = 4u;
+        if (addr_v == 3u || addr_v == 5u) addr_v = 4u;
+        border_color = 0u;
+    }
     SamplerKey key{};
     key.mag = mag;
     key.min = min;
     key.mip = mip;
-    key.addr_u = t[kTssAddressU];
-    key.addr_v = t[kTssAddressV];
+    key.addr_u = addr_u;
+    key.addr_v = addr_v;
     key.addr_w = t[kTssAddressW];
     key.maxmip = maxmip;
     key.aniso = an;
     key.shadow = info.shadow;
     key.clamp = clamp;
     key.lodbias = lodbits;
-    key.border = t[kTssBorderColor];
+    key.border = border_color;
     key.shadow_func = s.rs[kRsShadowFunc];
     // consecutive draws mostly ask for the same sampler: one memcmp beats the map's hash and probe
     if (stage < 4 && (sampler_memo_valid_ & (1u << stage)) && std::memcmp(&sampler_memo_key_[stage], &key, sizeof(key)) == 0)
@@ -8709,8 +8739,8 @@ VkSampler VulkanBackend::EnsureSampler(const State& s, int stage, const TexInfo&
     info_vk.minFilter = an > 1 || lin(min) ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
     info_vk.mipmapMode = an > 1 || mip == kTexfLinear ? VK_SAMPLER_MIPMAP_MODE_LINEAR
                                                       : VK_SAMPLER_MIPMAP_MODE_NEAREST;
-    info_vk.addressModeU = AddressMode(clamp && t[kTssAddressU] == 1 ? 3 : t[kTssAddressU]);
-    info_vk.addressModeV = AddressMode(clamp && t[kTssAddressV] == 1 ? 3 : t[kTssAddressV]);
+    info_vk.addressModeU = AddressMode(addr_u);
+    info_vk.addressModeV = AddressMode(addr_v);
     info_vk.addressModeW = AddressMode(t[kTssAddressW]);
     info_vk.mipLodBias = lodbias;
     info_vk.minLod = float(maxmip);
@@ -8722,9 +8752,9 @@ VkSampler VulkanBackend::EnsureSampler(const State& s, int stage, const TexInfo&
     // the guest's per-stage border colour, when the driver can use a custom one; transparent black
     // is the fallback (Vulkan's fixed colours are the only others without the extension)
     float border[4];
-    Color(t[kTssBorderColor], border);
-    if (t[kTssAddressU] == 4 || t[kTssAddressV] == 4)
-        LOG_FIRST(4, "vulkan: border sampler %08X -> %.2f %.2f %.2f %.2f", t[kTssBorderColor], border[0], border[1],
+    Color(border_color, border);
+    if (addr_u == 4 || addr_v == 4)
+        LOG_FIRST(4, "vulkan: border sampler %08X -> %.2f %.2f %.2f %.2f", border_color, border[0], border[1],
                   border[2], border[3]);
     VkSamplerCustomBorderColorCreateInfoEXT custom{
         VK_STRUCTURE_TYPE_SAMPLER_CUSTOM_BORDER_COLOR_CREATE_INFO_EXT};
@@ -8864,7 +8894,8 @@ void RegionClip(const Assembled& a, const std::array<TexInfo, 4>& info, const st
 }
 
 float VulkanBackend::UiSqueeze(const State& s, const Assembled& a, const std::array<TexInfo, 4>& info,
-                               const std::array<Tex*, 4>& tex, const Target* rt) const {
+                               const std::array<Tex*, 4>& tex, const Target* rt, float* shift_x) const {
+    if (shift_x) *shift_x = 0.0f;
     constexpr float kUiAspect = 16.0f / 9.0f;
     if (!rt || rt->gw != width_ || rt->gh != height_) return 1.0f;
     if (rt->cpu && rt->scene_frame != frames_ + 1) return 1.0f;  // over a CPU picture: the frame is 16:9
@@ -8877,27 +8908,45 @@ float VulkanBackend::UiSqueeze(const State& s, const Assembled& a, const std::ar
                              s.viewport.h < height_ - 1;
         return preview ? squeeze : 1.0f;
     }
-    // the horizontal extent of the positions (register 0), from the converted vertices or the stream
-    float lo = 1e30f, hi = -1e30f;
+    // the horizontal and vertical extent of the positions (register 0), from the converted vertices or the stream
+    float lo = 1e30f, hi = -1e30f, y_lo = 1e30f, y_hi = -1e30f;
     if (!a.vertices.empty()) {
         uint32_t n = 0;
         for (int r = 0; r < 16; r++) n += (a.regs >> r) & 1;
         for (size_t v = 0; n && v + 1 <= a.vertices.size() / (n * 4); v++) {
-            lo = std::min(lo, a.vertices[v * n * 4]);
-            hi = std::max(hi, a.vertices[v * n * 4]);
+            const float x = a.vertices[v * n * 4];
+            const float y = a.vertices[v * n * 4 + 1];
+            lo = std::min(lo, x);
+            hi = std::max(hi, x);
+            y_lo = std::min(y_lo, y);
+            y_hi = std::max(y_hi, y);
         }
     } else {
         const VertexElement& e = a.elements[0];
         const VertexBuffer& b = a.buffers[e.buffer];
-        for (uint32_t v = 0; b.src && b.stride && size_t(v) * b.stride + e.offset + 4 <= b.bytes; v++) {
-            float x;
-            std::memcpy(&x, b.src + size_t(v) * b.stride + e.offset, 4);
-            lo = std::min(lo, x);
-            hi = std::max(hi, x);
+        for (uint32_t v = 0; b.src && b.stride && size_t(v) * b.stride + e.offset + 8 <= b.bytes; v++) {
+            float xy[2];
+            std::memcpy(xy, b.src + size_t(v) * b.stride + e.offset, 8);
+            lo = std::min(lo, xy[0]);
+            hi = std::max(hi, xy[0]);
+            y_lo = std::min(y_lo, xy[1]);
+            y_hi = std::max(y_hi, xy[1]);
         }
     }
     const bool full_width = lo <= 0.5f && hi >= float(width_) - 0.5f;
-    if (!full_width) return squeeze;
+    if (!full_width) {
+        const uint64_t cur = frames_ + 1;
+        if ((hi - lo) > float(width_) * 0.55f && (y_hi - y_lo) > float(height_) * 0.35f) menu_frame_ = cur;
+        const bool in_menu = menu_frame_ == cur || (cur > 0 && menu_frame_ == cur - 1);
+        if (shift_x && ultrawide_hud_edges_ && world_frame_ == cur && !in_menu) {
+            const bool bottom_glyph = (hi - lo) < 24.0f && (y_hi - y_lo) < 34.0f && y_lo > float(height_) * 0.80f;
+            if (!bottom_glyph) {
+                if (hi <= float(width_) * 0.365f) *shift_x = -(1.0f - squeeze);
+                else if (lo >= float(width_) * 0.70f) *shift_x = 1.0f - squeeze;
+            }
+        }
+        return squeeze;
+    }
     const bool picture = tex[0] && !(info[0].flags & kTexTarget);
     return picture ? squeeze : 1.0f;
 }
@@ -9221,10 +9270,14 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
     if (split_on) splits_draws_++;
 
     // Cutscene bars: the title draws the 3D scene full frame and covers a cinematic crop with two flat quads.
-    // Skipping them shows the whole picture (the option is off by default).
-    if (remove_cutscene_bars_ && s.rt.data) {
-        const Target* bar_rt = NewestTarget(s.rt.data, false);
-        if (bar_rt && bar_rt->gw == width_ && bar_rt->gh == height_ && LetterboxBar(a, width_, height_)) return;
+    // Skipping them shows the whole picture (the option is off by default). Also mark menu_frame_ so the
+    // title/main menu and cutscene overlays never split under ultrawide_hud_edges.
+    if (remove_cutscene_bars_ || ultrawide_hud_edges_) {
+        const Target* bar_rt = NewestTarget(s.rt, false);
+        if (bar_rt && bar_rt->gw == width_ && bar_rt->gh == height_ && LetterboxBar(a, width_, height_)) {
+            menu_frame_ = frames_ + 1;
+            if (remove_cutscene_bars_) return;
+        }
     }
 
     // Shaders and textures first: an upload may submit and close any open pass, so
@@ -9246,9 +9299,10 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
     std::array<const char*, 4> tex_reasons{};
     std::array<float, 4> wide{};
     std::array<float, 4> wide_rt_scale{};
+    std::array<bool, 4> shadow_border{};
     // the current render target as a target-texture view, asked for by every stage that samples one:
     // one lookup for the draw instead of one per stage
-    const Target* newest_rt = s.rt.data ? NewestTarget(s.rt.data, false) : nullptr;
+    const Target* newest_rt = NewestTarget(s.rt, false);
     for (int i = 0; i < 4; i++) {
         if (!s.textures[size_t(i)] || !Describe(s.textures[size_t(i)], descs[size_t(i)])) continue;
         const TextureDesc& d = descs[size_t(i)];
@@ -9258,18 +9312,23 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
         bool is_target = false;
         const uint64_t gen_before = targets_gen_;
         tex[size_t(i)] = EnsureTexture(s, i, &is_target);
-        if (targets_gen_ != gen_before) newest_rt = s.rt.data ? NewestTarget(s.rt.data, false) : nullptr;
+        if (targets_gen_ != gen_before) newest_rt = NewestTarget(s.rt, false);
         tex_targets[size_t(i)] = is_target ? sampled_target_ : nullptr;
         tex_reasons[size_t(i)] = tex_reason_;
         if (is_target) info[size_t(i)].flags |= kTexTarget;
+        if (Target* st = is_target ? sampled_target_ : nullptr; st && !st->depth && premul_overlays_.count(st->data))
+            info[size_t(i)].flags |= kTexUnpremul;
         // a depth target smaller than the frame read as a texture: a shadow map, made larger from its next use
         if (Target* st = is_target ? sampled_target_ : nullptr; st && st->depth && (st->gw < width_ || st->gh < height_))
             if (shadow_maps_.insert(st->data).second) LOGR("vulkan: shadow map %ux%u at %08X", st->gw, st->gh, st->data);
         // the game's colour shadow image (d3d12.cpp NoteShadowImage): softened through spreadtap, wide < 0
-        if (Target* st = is_target ? sampled_target_ : nullptr; st && NoteShadowImage(s, i, *st) && shadow_soft_ > 0) {
-            info[size_t(i)].flags |= kTexWide;
-            wide[size_t(i)] = -shadow_soft_;
-            continue;
+        if (Target* st = is_target ? sampled_target_ : nullptr; st && NoteShadowImage(s, i, *st)) {
+            shadow_border[size_t(i)] = true;
+            if (shadow_soft_ > 0) {
+                info[size_t(i)].flags |= kTexWide;
+                wide[size_t(i)] = -shadow_soft_;
+                continue;
+            }
         }
         // D3D12 BindTargetTexture: spread taps when an upscaled target is shrunk into a smaller one,
         // or on steep shrinks (wet-road 256->66/36) so thin bright signs do not alias/flicker.
@@ -9286,7 +9345,7 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
             }
         }
     }
-    if (trace_)
+    if (trace_ || capture_frame_)
         for (int i = 0; i < 4; i++)
             if (descs[size_t(i)].data) frame_tex_.insert(descs[size_t(i)].data);
     splits.At("textures");
@@ -9443,10 +9502,20 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
         k.a2c = k.samples > 1 && rt && rt->gw >= width_ && !k.blend && SimpleState(s, kMAlphaTestEnable) &&
                 (func == 0x204 || func == 0x206);
     }
+    const bool real_atest = SimpleState(s, kMAlphaTestEnable) && SimpleState(s, kMAlphaFunc) != 0x207;
     if (k.blend) {
         k.src = SimpleState(s, kMSrcBlend);
         k.dst = SimpleState(s, kMDestBlend);
         k.op = SimpleState(s, kMBlendOp);
+    } else if (rt && !ds && shadow_maps_.count(rt->data) && !blurred_.count(rt->data) &&
+               real_atest && s.textures[0]) {
+        // See d3d12.cpp: composite overlapping road-marking decals with separate RGB/Alpha OVER blending.
+        k.blend = 2;
+        k.src = k.dst = k.op = 0;
+        premul_overlays_.insert(rt->data);
+    } else if (!k.blend && rt && a.topology == Topology::Triangles && !real_atest && !s.textures[0]) {
+        premul_overlays_.erase(rt->data);
+        blurred_.erase(rt->data);
     }
     const uint32_t cw = SimpleState(s, kMColorWriteEnable);
     k.wmask = ((cw >> 16) & 1) | ((cw >> 8) & 1) << 1 | (cw & 1) << 2 | ((cw >> 24) & 1) << 3;
@@ -9518,7 +9587,7 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
     if (!ps) return;
     splits.At("pixel shader lookup");
 
-    if (draw_log_ || trace_) {
+    if (draw_log_ || trace_ || capture_frame_) {
         char head[560];
         uint64_t ef0 = 0, ef1 = 0;
         for (int r = 0; r < 16; r++)
@@ -9557,7 +9626,7 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
             std::fputs(line.c_str(), draw_log_);
             std::fputc('\n', draw_log_);
         }
-        if (trace_) {
+        if (trace_ || capture_frame_) {
             frame_trace_ += line;
             frame_trace_ += '\n';
         }
@@ -9655,7 +9724,9 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
     if (k.topo == uint32_t(Topology::Points)) c.surf[3] = c.tscale[0];
     // lines: negative, half a pixel onto the host's pixel centers (the vertex epilogue), widened by LineHlsl
     else if (k.topo == uint32_t(Topology::Lines)) c.surf[3] = -c.tscale[0];
-    c.tscale[2] = UiSqueeze(s, a, info, tex, rt);
+    float ui_shift_x = 0.0f;
+    c.tscale[2] = UiSqueeze(s, a, info, tex, rt, &ui_shift_x);
+    c.ext[2] = ui_shift_x;
     c.tscale[3] = shadow_spacing_;
     // the frame's size when the draw targets the frame, for RegionClip's full-frame composites
     const bool frame = rt && rt->gw == width_ && rt->gh == height_;
@@ -9667,7 +9738,11 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
         c.ext[0] = 2.0f * taa_jitter_[0] / float(rt->w);
         c.ext[1] = 2.0f * taa_jitter_[1] / float(rt->h);
     }
-    if (rt && !a.pretransformed) rt->scene_frame = frames_ + 1;
+    if (rt && !a.pretransformed) {
+        rt->scene_frame = frames_ + 1;
+        if (rt->gw == width_ && rt->gh == height_ && s.viewport.w >= width_ - 1 && s.viewport.h >= height_ - 1)
+            world_frame_ = frames_ + 1;
+    }
     Target* dof_ds = ds ? ds : pass_ds_;
     // Distance blur uses the main target's full-size scene depth, multisampled or not (as d3d12.cpp).
     if ((scene_dof_ || taa_on_) && dof_ds && rt && !a.pretransformed &&
@@ -9762,7 +9837,9 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
         key.views[i] = drawn ? drawn->view : white_view_;
         const VkImageLayout layout = drawn ? drawn->layout : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         key.layouts[i] = layout != VK_IMAGE_LAYOUT_UNDEFINED ? layout : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-        key.samplers[i] = drawn ? EnsureSampler(s, i, info[size_t(i)], clamp_samplers, drawn->levels) : white_sampler_;
+        key.samplers[i] =
+            drawn ? EnsureSampler(s, i, info[size_t(i)], clamp_samplers, drawn->levels, shadow_border[size_t(i)])
+                  : white_sampler_;
     }
     splits.At("samplers and image infos");
     const uint64_t set_key = Hash(&key, sizeof(key));
@@ -9861,7 +9938,7 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
                                  : int32_t(float(s.viewport.y + s.viewport.h) * sy);
     const float squeeze = c.tscale[2];
     if (squeeze < 1.0f) {
-        const float inset = float(host_w) * (1.0f - squeeze) * 0.5f;
+        const float inset = float(host_w) * (1.0f - squeeze + c.ext[2]) * 0.5f;
         x0 = int32_t(std::ceil(inset + float(std::clamp(x0, 0, int32_t(host_w))) * squeeze));
         x1 = int32_t(std::ceil(inset + float(std::clamp(x1, 0, int32_t(host_w))) * squeeze));
     }
@@ -10573,8 +10650,8 @@ bool VulkanBackend::NoteShadowImage(const State& s, int stage, const Target& t) 
     if (t.depth || t.gw != t.gh || t.gw < 64 || t.gw >= height_ || t.has_depth) return false;
     const uint32_t mode = (s.rs[kRsPsTextureModes] >> (stage * 5)) & 0x1F;
     const bool projected = s.ps ? (mode == 1 || mode == 2) : (s.tss[size_t(stage)][kTssTextureTransformFlags] & 0x100) != 0;
-    const Target* rt = s.rt.data ? NewestTarget(s.rt.data, false) : nullptr;
-    const Target* ds = s.rs[kRsZEnable] && s.zs.data ? NewestTarget(s.zs.data, true) : nullptr;
+    const Target* rt = NewestTarget(s.rt, false);
+    const Target* ds = s.rs[kRsZEnable] ? NewestTarget(s.zs, true) : nullptr;
     if (rt && ds && projected && rt->gw >= width_ && rt->gh >= height_) {
         if (shadow_maps_.insert(t.data).second) LOGR("vulkan: shadow image %ux%u at %08X", t.gw, t.gh, t.data);
         // softness only on images the game blurs (the shadows), not the road markings it projects the same way
@@ -10585,9 +10662,11 @@ bool VulkanBackend::NoteShadowImage(const State& s, int stage, const Target& t) 
     if (blur) {
         blurred_.insert(t.data);
         blurred_.insert(rt->data);
+        if (shadow_maps_.count(t.data) && shadow_maps_.insert(rt->data).second)
+            LOGR("vulkan: shadow blur image %ux%u at %08X", rt->gw, rt->gh, rt->data);
+        if (shadow_maps_.count(rt->data) && shadow_maps_.insert(t.data).second)
+            LOGR("vulkan: shadow source image %ux%u at %08X", t.gw, t.gh, t.data);
     }
-    if (blur && shadow_maps_.count(t.data) && shadow_maps_.insert(rt->data).second)
-        LOGR("vulkan: shadow blur image %ux%u at %08X", rt->gw, rt->gh, rt->data);
     return false;
 }
 
@@ -11885,16 +11964,25 @@ void VulkanBackend::Present(const Surface& front) {
     }();
     if (trace_ && trace_at > 0 && int64_t(frames_) + 1 == trace_at) gpu::g_capture.store(true);
     if (trace_ && trace_every > 0 && frames_ > 0 && frames_ % uint64_t(trace_every) == 0) gpu::g_capture.store(true);
-    const bool captured = gpu::g_capture.exchange(false);
-    const bool trace_now = trace_ && captured;
+    const bool requested = gpu::g_capture.exchange(false);
+    const auto& capture_dir = diag::CaptureDir();
+    // Without continuous tracing, collect draws for one complete frame after the request.
+    const bool trace_now = (trace_ && requested) || capture_frame_;
+    capture_frame_ = !trace_ && requested && !capture_dir.empty();
     const uint32_t trace_frame = uint32_t(frames_ + 1);
     std::string trace_base;
     if (trace_now) {
         dump_frame_ = trace_frame;
         if (ft && ft->drawn) ReadTarget(ft);
         std::error_code ec;
-        std::filesystem::create_directories(app::ExeDir() / "logs", ec);
-        trace_base = (app::ExeDir() / "logs" / ("trace_" + std::to_string(trace_frame))).string();
+        capture_output_dir_ = app::ExeDir() / "logs";
+        if (!capture_dir.empty()) {
+            const auto stamp = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::system_clock::now().time_since_epoch());
+            capture_output_dir_ = app::ExeDir() / capture_dir / std::to_string(stamp.count());
+        }
+        std::filesystem::create_directories(capture_output_dir_, ec);
+        trace_base = (capture_output_dir_ / ("trace_" + std::to_string(trace_frame))).string();
         uint32_t tw = 0, th = 0;
         if (reference::ReadRgba(front, frame_, tw, th) && tw && th)
             reference::WriteTga(front, (trace_base + ".tga").c_str());
@@ -11923,8 +12011,9 @@ void VulkanBackend::Present(const Surface& front) {
             std::fwrite(frame_trace_.data(), 1, frame_trace_.size(), f);
             std::fclose(f);
         }
-        LOGR("linux: trace frame %u saved, %zu draw lines", trace_frame,
+        LOGR("vulkan: trace frame %u at %s, %zu draw lines", trace_frame, trace_base.c_str(),
              std::count(frame_trace_.begin(), frame_trace_.end(), '\n'));
+        frame_trace_.clear();
     }
 
     // A frame the GPU drew this pass is sampled straight from its target; guest
@@ -12398,7 +12487,7 @@ void VulkanBackend::Present(const Surface& front) {
     // a picture the title wrote (gpu::LayoutPicture): a movie's 4:3 picture stretched across the window, a still
     // page at 4:3 in the middle
     float frame_aspect = app::Widescreen() ? app::AspectRatio() : 4.0f / 3.0f;
-    const gpu::PictureLayout layout = gpu::LayoutPicture(front.picture, frame_aspect);
+    const gpu::PictureLayout layout = gpu::LayoutPicture(front.picture, frame_aspect, snapshot.fmv_keep_aspect);
     VkViewport frame_viewport = viewport;
     if (front.picture != gpu::Picture::Unknown) {
         // as D3D12's BlitFrame: the layout's shape, centred and fitted in both dimensions

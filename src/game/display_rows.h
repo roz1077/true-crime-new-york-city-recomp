@@ -529,8 +529,8 @@ inline void Text(const Values &v, Option option, char (&text)[kTextBytes]) {
         break;
     }
     case Option::TrafficDistance: {
-        constexpr const char *kNames[] = {"ORIG", "1.5X", "2X"};
-        std::snprintf(text, kTextBytes, "CAR RANGE %s", kNames[v.traffic_distance < 3 ? v.traffic_distance : 0]);
+        constexpr const char *kNames[] = {"ORIG", "1.5X"};
+        std::snprintf(text, kTextBytes, "CAR RANGE %s", kNames[v.traffic_distance < 2 ? v.traffic_distance : 1]);
         break;
     }
     case Option::CityInnerDetail:
@@ -572,7 +572,8 @@ inline void Text(const Values &v, Option option, char (&text)[kTextBytes]) {
         break;
     }
     case Option::AoQuality:
-        std::snprintf(text, kTextBytes, "AO QUALITY %s", v.ao_quality == 1 ? "HALF" : "FULL");
+        std::snprintf(text, kTextBytes, "AO QUALITY %s",
+                      v.ao_quality == 3 ? "QUARTER" : v.ao_quality == 1 ? "HALF" : "FULL");
         break;
     case Option::CityRange: {  // experimental outer city ring
         constexpr const char *kNames[] = {"NORMAL", "5X5", "7X7", "9X9"};

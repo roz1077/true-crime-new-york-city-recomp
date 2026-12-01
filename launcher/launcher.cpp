@@ -159,12 +159,12 @@ struct Graphics {
         return changed;
     }
 
-    static bool Section(const char *title) {
+    static bool Section(const char *title, int cols = 3) {
         ImGui::Spacing();
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(IM_COL32(243, 178, 79, 255)));
         ImGui::SeparatorText(title);
         ImGui::PopStyleColor();
-        return ImGui::BeginTable(title, 3, ImGuiTableFlags_SizingStretchSame);
+        return ImGui::BeginTable(title, cols, ImGuiTableFlags_SizingStretchSame);
     }
 
     void Draw() {
@@ -217,15 +217,20 @@ struct Graphics {
                 const std::string name = AspectName(v);
                 return name.empty() ? std::to_string(v / 1000.0).substr(0, 5) + ":1" : name;
             });
+            ImGui::TableNextRow();
 #ifdef _WIN32
             Choice("Renderer", "renderer", settings.renderer, kRenderers,
                    [&](uint32_t v) { return std::string(renderer_names[v]); });
 #endif
-            Toggle("Remove cutscene bars", "remove_cutscene_bars", settings.remove_cutscene_bars);
             Choice("Frame cap", "fps_cap", settings.fps_cap, kFrameCaps,
                    [](uint32_t v) { return std::to_string(EffectiveFrameCap(v)) + " FPS"; });
+            ImGui::TableNextRow();
             Toggle("VSync", "vsync", settings.vsync);
             Toggle("Low latency", "low_latency", settings.low_latency);
+            Toggle("Remove cutscene bars", "remove_cutscene_bars", settings.remove_cutscene_bars);
+            ImGui::TableNextRow();
+            Toggle("Keep FMV aspect ratio", "fmv_keep_aspect", settings.fmv_keep_aspect);
+            Toggle("Ultrawide HUD at edges", "ultrawide_hud_edges", settings.ultrawide_hud_edges);
             ImGui::EndTable();
         }
 
@@ -235,10 +240,11 @@ struct Graphics {
                    [&](uint32_t v) { return std::string(upscaler_names[v]); });
             Choice("Sharpening", "sharpening", settings.sharpening, kSharpenPercents,
                    [](uint32_t v) { return v ? std::to_string(v) + "%" : std::string("Off"); });
+            ImGui::TableNextRow();
             Choice("Multisample AA", "msaa", settings.msaa, kMsaaSamples, multiple);
             Choice("Anisotropic filtering", "anisotropic_filtering", settings.aniso, kAnisoLevels,
                    [](uint32_t v) { return v ? std::to_string(v) + "x" : std::string("Game default"); });
-            ImGui::TableNextColumn();
+            ImGui::TableNextRow();
             Toggle("SMAA", "smaa", settings.smaa);
             Toggle("Temporal AA (experimental)", "taa", settings.taa);
             ImGui::EndTable();
@@ -258,22 +264,30 @@ struct Graphics {
                 edits.insert_or_assign("ao_method", settings.ao_method);
             }
             if (Choice("Occlusion quality", "ao_quality", settings.ao_quality, kAoQualities,
-                       [](uint32_t v) { return std::string(v == 1 ? "Half resolution" : "Full resolution"); }) &&
+                       [](uint32_t v) {
+                           return std::string(v == 3 ? "Quarter resolution" : v == 1 ? "Half resolution" : "Full resolution");
+                       }) &&
                 settings.ao) {
                 settings.ao = settings.ao_quality;
                 edits.insert_or_assign("ao", settings.ao);
             }
             Choice("Bloom strength", "bloom_strength", settings.bloom_strength, kBloomStrengths, percent);
+            ImGui::TableNextRow();
             Choice("Shadow resolution", "shadow_resolution", settings.shadow_resolution, kShadowLevels, level);
             Choice("Shadow softness", "shadow_softness", settings.shadow_softness, kShadowLevels, softness);
-            ImGui::TableNextColumn();
+            ImGui::TableNextRow();
             Toggle("Bloom", "bloom", settings.bloom);
             Toggle("Depth of field", "dof", settings.dof);
             Toggle("PC contrast", "pc_contrast", settings.pc_contrast);
+            ImGui::TableNextRow();
+            Toggle("Stabilize night shadows", "night_shadow_stabilizer", settings.night_shadow_stabilizer);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Reduces night shadow popping by smoothing switches between streetlamps and the moon. "
+                                  "Turn off for original Xbox behaviour.");
             ImGui::EndTable();
         }
 
-        if (Section("COLOUR")) {
+        if (Section("COLOUR", 4)) {
             Choice("Gamma", "gamma", settings.gamma, kGammaPercents, percent);
             Choice("Brightness", "brightness", settings.brightness, kBrightnessPercents, percent);
             Choice("Contrast", "contrast", settings.contrast, kContrastPercents, percent);
@@ -319,6 +333,7 @@ struct Graphics {
         if (Section("TEXTURES")) {
             Toggle("Custom textures", "custom_textures", settings.custom_textures);
             Toggle("Dump textures", "dump_textures", settings.dump_textures);
+            ImGui::TableNextRow();
             ImGui::BeginDisabled(!settings.dump_textures);
             Choice("Dump format", "texture_dump_format", settings.texture_dump_format, std::array<uint32_t, 2>{0, 1},
                    [](uint32_t v) { return std::string(v ? "DDS" : "PNG"); });
@@ -411,7 +426,7 @@ struct Graphics {
     // The Audio tab: the host's output mix and the game's volume categories.
     void DrawAudio() {
         constexpr const char *mode_names[] = {"Mono", "Stereo", "Dolby Pro Logic II"};
-        if (Section("OUTPUT")) {
+        if (Section("OUTPUT", 2)) {
 #ifdef _WIN32
             ImGui::TableNextColumn();
             ImGui::Checkbox("Force stereo output (2 ch, 48 kHz)", &settings.force_stereo_output);
@@ -435,7 +450,7 @@ struct Graphics {
             ImGui::EndTable();
         }
 
-        if (Section("VOLUME MIX")) {
+        if (Section("VOLUME MIX", 2)) {
             ImGui::TableNextColumn();
             ImGui::Checkbox("Force this mix", &settings.force_volume_mix);
             if (ImGui::IsItemEdited()) edits.insert_or_assign("force_volume_mix", settings.force_volume_mix);

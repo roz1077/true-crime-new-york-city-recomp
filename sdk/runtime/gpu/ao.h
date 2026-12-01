@@ -70,9 +70,8 @@ inline int AoTemporalSlices() {
 }
 
 inline int AoTemporalSteps(uint32_t mode) {
-    (void)mode;
     const char* e = DevEnv("TCNYC_AO_TEMPORAL_STEPS");
-    int n = e && *e ? std::atoi(e) : 4;  // 2 slices x 4 steps x 2 sides = 16 reads, vs 48 before
+    int n = e && *e ? std::atoi(e) : (mode == 3 ? 3 : 4);  // 2 slices x 3-4 steps x 2 sides
     return std::clamp(n, 1, 12);
 }
 
@@ -545,8 +544,8 @@ float4 psmain(O i) : SV_Target {
 
 // temporal: the AO factor is accumulated across frames, so use fewer slices/steps.
 inline std::string AoHorizonSource(uint32_t mode, bool depth_ms, bool ssao = false, bool temporal = false) {
-    const int slices = temporal ? AoTemporalSlices() : 3;
-    const int steps = temporal ? AoTemporalSteps(mode) : (mode == 1 ? 6 : 8);
+    const int slices = temporal ? AoTemporalSlices() : (mode == 3 ? 2 : 3);
+    const int steps = temporal ? AoTemporalSteps(mode) : (mode == 3 ? 4 : mode == 1 ? 6 : 8);
     return std::string(ssao ? "#define AO_SSAO 1\n" : "") + (temporal ? "#define AO_TEMPORAL 1\n" : "") +
            "#define DEPTH_MS " + (depth_ms ? "1\n" : "0\n") +
            "#define AO_THIN " + (AoThinSamples() ? "1\n" : "0\n") +

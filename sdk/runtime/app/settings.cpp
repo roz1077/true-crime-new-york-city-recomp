@@ -76,6 +76,8 @@ Settings Snapshot() {
     s.aspect = g.aspect;
     s.renderer = g.renderer;
     s.remove_cutscene_bars = g.remove_cutscene_bars;
+    s.fmv_keep_aspect = g.fmv_keep_aspect;
+    s.ultrawide_hud_edges = g.ultrawide_hud_edges;
     s.language = g.language;
     s.audio_mode = g.audio_mode;
     s.force_stereo_output = g.force_stereo_output;
@@ -97,6 +99,7 @@ Settings Snapshot() {
     s.bloom_strength = g.bloom_strength;
     s.shadow_resolution = g.shadow_resolution;
     s.shadow_softness = g.shadow_softness;
+    s.night_shadow_stabilizer = g.night_shadow_stabilizer;
     s.dof = g.dof;
     s.ao = g.ao;
     s.ao_method = g.ao_method;
@@ -158,6 +161,8 @@ void Load() {
     s.aspect = t["aspect_ratio"].value_or(s.aspect);
     s.renderer = std::min(t["renderer"].value_or(s.renderer), 1u);
     s.remove_cutscene_bars = t["remove_cutscene_bars"].value_or(s.remove_cutscene_bars);
+    s.fmv_keep_aspect = t["fmv_keep_aspect"].value_or(s.fmv_keep_aspect);
+    s.ultrawide_hud_edges = t["ultrawide_hud_edges"].value_or(s.ultrawide_hud_edges);
     if (s.width > 16384 || s.height > 16384 || !s.width || !s.height) s.width = s.height = 0;
     s.render_percent = std::clamp(s.render_percent, 25u, 200u);
     if (s.aspect && (s.aspect < 500 || s.aspect > 8000)) s.aspect = 0;
@@ -191,6 +196,7 @@ void Load() {
     s.bloom_strength = uint32_t(std::clamp<int64_t>(t["bloom_strength"].value_or(int64_t(s.bloom_strength)), 50, 400));
     s.shadow_resolution = uint32_t(std::clamp<int64_t>(t["shadow_resolution"].value_or(int64_t(s.shadow_resolution)), 0, 2));
     s.shadow_softness = uint32_t(std::clamp<int64_t>(t["shadow_softness"].value_or(int64_t(s.shadow_softness)), 0, 2));
+    s.night_shadow_stabilizer = t["night_shadow_stabilizer"].value_or(s.night_shadow_stabilizer);
     s.dof = t["dof"].value_or(s.dof);
     LoadOcclusionSettings(s, t);
     // read by the city ring on the game thread (city_grid.cpp)
@@ -211,7 +217,7 @@ void Load() {
         .store(uint32_t(std::clamp<int64_t>(t["traffic_density"].value_or(int64_t(s.traffic_density)), 0, 5)),
                std::memory_order_relaxed);
     std::atomic_ref(s.traffic_distance)
-        .store(uint32_t(std::clamp<int64_t>(t["traffic_distance"].value_or(int64_t(s.traffic_distance)), 0, 2)),
+        .store(uint32_t(std::clamp<int64_t>(t["traffic_distance"].value_or(int64_t(s.traffic_distance)), 0, 1)),
                std::memory_order_relaxed);
     std::atomic_ref(s.ped_density)
         .store(uint32_t(std::clamp<int64_t>(t["ped_density"].value_or(int64_t(s.ped_density)), 0, 3)),
@@ -267,6 +273,8 @@ toml::table Table() {
                   {"aspect_ratio", int64_t(s.aspect)},
                   {"renderer", int64_t(s.renderer)},
                   {"remove_cutscene_bars", s.remove_cutscene_bars},
+                  {"fmv_keep_aspect", s.fmv_keep_aspect},
+                  {"ultrawide_hud_edges", s.ultrawide_hud_edges},
                   {"language", LanguageName(s.language)},
                   {"audio_mode", int64_t(s.audio_mode)},
                   {"force_stereo_output", s.force_stereo_output},
@@ -290,6 +298,7 @@ toml::table Table() {
                   {"bloom_strength", int64_t(s.bloom_strength)},
                   {"shadow_resolution", int64_t(s.shadow_resolution)},
                   {"shadow_softness", int64_t(s.shadow_softness)},
+                  {"night_shadow_stabilizer", s.night_shadow_stabilizer},
                   {"dof", s.dof},
                   {"ao", int64_t(s.ao)},
                   {"ao_method", int64_t(s.ao_method)},
