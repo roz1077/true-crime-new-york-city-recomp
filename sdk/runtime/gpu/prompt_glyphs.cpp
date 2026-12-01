@@ -86,7 +86,9 @@ void ReplaceControllerGlyphs(std::vector<uint8_t>& px, uint32_t pitch, input::Pr
             {'0', {7, 5, 5, 5, 7}}, {'1', {2, 6, 2, 2, 7}}, {'2', {7, 1, 7, 4, 7}}, {'3', {7, 1, 3, 1, 7}},
             {'4', {5, 5, 7, 1, 1}}, {'5', {7, 4, 7, 1, 7}}, {'6', {7, 4, 7, 5, 7}}, {'8', {7, 5, 7, 5, 7}},
             {'?', {7, 1, 3, 0, 2}},
-            {'-', {0, 0, 7, 0, 0}},
+            {'-', {0, 0, 7, 0, 0}}, {'=', {0, 7, 0, 7, 0}}, {'[', {6, 4, 4, 4, 6}}, {']', {3, 1, 1, 1, 3}},
+            {';', {0, 2, 0, 2, 4}}, {'\'', {2, 2, 0, 0, 0}}, {',', {0, 0, 0, 2, 4}}, {'.', {0, 0, 0, 0, 2}},
+            {'/', {1, 1, 2, 4, 4}}, {'\\', {4, 4, 2, 1, 1}}, {'`', {4, 2, 0, 0, 0}}, {'*', {0, 5, 2, 5, 0}},
         };
         for (size_t k = 0; k < n; ++k) {
             const Label& key = labels[k];
@@ -100,9 +102,11 @@ void ReplaceControllerGlyphs(std::vector<uint8_t>& px, uint32_t pitch, input::Pr
                 for (const auto& glyph : alphabet) {
                     if (glyph.key != key.text[i]) continue;
                     for (int y = 0; y < 10; ++y)
-                        for (int x = 0; x < 3; ++x)
-                            if (glyph.rows[y / 2] & (4 >> x))
-                                std::fill_n(pixel(left + 4 * i + x, top + y), 4, 255);
+                        for (int x = 0; x < 3; ++x) {
+                            const int px_x = left + 4 * i + x;
+                            if (px_x >= key.x && px_x < key.x + key.w && (glyph.rows[y / 2] & (4 >> x)))
+                                std::fill_n(pixel(px_x, top + y), 4, 255);
+                        }
                 }
             }
         }
@@ -149,9 +153,10 @@ void ReplaceControllerGlyphs(std::vector<uint8_t>& px, uint32_t pitch, input::Pr
             }
         }
         // Right-stick movement uses a mouse outline in keyboard mode.
+        // Clear the full original 0x90 cell (x=101..120, y=233..249) so no stray stick pixels remain.
         constexpr int kMouseCenter = 111;
-        for (int y = -7; y <= 8; ++y) {
-            for (int x = -7; x <= 7; ++x) {
+        for (int y = -8; y <= 8; ++y) {
+            for (int x = -10; x <= 9; ++x) {
                 const int dx = std::abs(x);
                 const bool outline = (dx == 4 && y >= -4 && y <= 4) ||
                                      (dx <= 3 && (y == -5 || y == 5)) ||

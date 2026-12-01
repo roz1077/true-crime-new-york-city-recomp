@@ -30,13 +30,29 @@ void ApplyStraightDrivePad(int port, input::Pad &pad);
 
 namespace {
 
+bool PlayerInVehicle() {
+    if (!mem::IsCommitted(TC_ADDR(0x37D284))) return false;
+    uint32_t obj = kernel::R32(TC_ADDR(0x37D284));
+    for (int depth = 0; depth < 8 && obj && mem::IsCommitted(obj + 0x2B); ++depth) {
+        obj = kernel::R32(obj + 0x28);
+        if (obj && mem::IsCommitted(obj + 0x18) && kernel::G<uint8_t>(obj + 0x18) == 2) return true;
+    }
+    return false;
+}
+
 bool KeyboardDriving() {
     if (!mem::Base() || !mem::IsCommitted(TC_ADDR(0x360E00))) return false;
     const uint32_t game = kernel::R32(TC_ADDR(0x360E00));
     if (!game || !mem::IsCommitted(game + 0xAC)) return false;
+    // Keep on-foot/menu keys in the pause and shell menus even when paused inside a vehicle.
+    if (mem::IsCommitted(game + 0x2A54) && kernel::G<uint8_t>(game + 0x2A54)) return false;
     const uint32_t camera = kernel::R32(game + 0xAC);
-    if (!camera || !mem::IsCommitted(camera + 0x18C)) return false;
-    return kernel::G<uint8_t>(camera + 0x18C) && kernel::G<uint8_t>(camera + 0x19) == 13;
+    if (camera && mem::IsCommitted(camera + 0x18C) && kernel::G<uint8_t>(camera + 0x18C) &&
+        kernel::G<uint8_t>(camera + 0x19) == 13)
+        return true;
+    // Driving tutorials and non-chase vehicle cameras (hood/bumper/cinematic) leave mode 13,
+    // so fall back to the player pawn's vehicle mount so driving prompts and pedals stay active.
+    return PlayerInVehicle();
 }
 
 // A missing profile header means a new install/profile. The title starts with

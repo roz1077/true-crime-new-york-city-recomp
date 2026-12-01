@@ -11,13 +11,21 @@
   panels render at full distance instead of dropping the leftmost panel to a flat quad.
 - **Shadow fixes and launcher toggle:**
   - Fixed outdoor NPC shadows back-projecting high up onto shadowed walls facing away from the sun.
+  - Added a host-side light-space wall depth pass (D3D12 and Vulkan) for interior projective shadows so dynamic
+    character and prop shadows no longer bleed through partition walls onto adjacent rooms and corridors.
   - Fixed stale interior point lights carrying outdoors across door/scene transitions and causing stretched radial
     shadows, and added a **Stabilize night shadows** toggle in the launcher (**Lighting & Effects**) so you can switch
     between smoothed night shadow light transitions and original Xbox behaviour.
+- **Keyboard & mouse prompt fixes:**
+  - Separated stick-click tutorial prompts (`$INPUT_CROUCH$` -> `C`, `$INPUT_PRECISION_AIM$` -> `SHF`, or the user's
+    bound keys) from stick movement (`WASD` / mouse) across NTSC, PAL, and PAL-EU.
+  - Fixed driving tutorial prompts showing on-foot keys when in non-chase cameras or tutorial popups, improved keycap
+    labels for numpad/navigation/punctuation keys, cleaned up the mouse glyph border, and fixed launcher Controls slot
+    editing.
 - **Ultrawide improvements:**
   - Added **Keep FMV aspect ratio** and **Ultrawide HUD at edges** toggles in the launcher (**Display**). Edge-anchored
-    HUD keeps menus, CompStat, save/load screens, subtitles, and cutscenes centered while moving the gameplay HUD to
-    the screen edges.
+    HUD keeps menus, CompStat, save/load screens, subtitles, and cutscenes centered while moving the gameplay HUD,
+    tutorial/hint boxes, and dual-wield weapon icons cleanly to the screen edges.
   - Widened the crowd manager's horizontal visibility/spawn cone (`sub_001B4F20`) on ultrawide displays so pedestrians
     spawn, stay loaded, and upgrade to full models all the way to the ultrawide screen edges instead of culling outside
     a +/-45 degree cone.

@@ -499,18 +499,17 @@ struct Controls {
 
     void SetKey(uint32_t key, toml::table &edits) {
         auto &slots = keys[key_row].keys;
+        const int target = std::clamp(key_slot, 0, 3);
         if (!key) {
-            std::fill(std::begin(slots), std::end(slots), 0u);
-            key_row = -1;
-            Commit(edits);
-            return;
+            slots[target] = 0;
+        } else {
+            for (int i = 0; i < 4; ++i)
+                if (i != target && slots[i] == key) slots[i] = 0;
+            slots[target] = key;
         }
-        for (auto& binding : slots) if (binding == key) binding = 0;
-        // the new key becomes the main one (the one the prompts show); the others stay
+        // Compact non-zero bindings to the front so slot 0 is always the primary prompt key.
         const auto end = std::remove(std::begin(slots), std::end(slots), 0u);
         std::fill(end, std::end(slots), 0u);
-        std::move_backward(std::begin(slots), std::end(slots) - 1, std::end(slots));
-        slots[0] = key;
         key_row = -1;
         Commit(edits);
     }

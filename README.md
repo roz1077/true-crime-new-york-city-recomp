@@ -7,14 +7,14 @@
 </p>
 
 <p align="center">
-  <a href="../../releases/tag/v0.9.2-beta.5.1"><img alt="Beta 5.1 release" src="https://img.shields.io/badge/release-v0.9.2--beta.5.1-blue"></a>
+  <a href="../../releases/tag/v0.9.2-beta.6"><img alt="Beta 6 release" src="https://img.shields.io/badge/release-v0.9.2--beta.6-blue"></a>
   <img alt="Windows and Linux" src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-2ea44f">
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-green"></a>
   <img alt="Beta" src="https://img.shields.io/badge/status-beta-orange">
 </p>
 
 <p align="center">
-  <a href="../../releases/tag/v0.9.2-beta.5.1"><strong>Download</strong></a> ·
+  <a href="../../releases/tag/v0.9.2-beta.6"><strong>Download</strong></a> ·
   <a href="README-LINUX.md">Linux / SteamOS guide</a> ·
   <a href="#building-from-source">Build from source</a> ·
   <a href="../../issues">Report an issue</a>
@@ -33,7 +33,7 @@ The port adds a modern graphics menu, widescreen support, controller and raw mou
 
 | | Windows | Linux / SteamOS |
 |---|---|---|
-| **Download** | [TrueCrimeNYC.zip](../../releases/tag/v0.9.2-beta.5.1) | [TrueCrimeNYC-linux-x86_64.tar.gz](../../releases/tag/v0.9.2-beta.5.1) |
+| **Download** | [TrueCrimeNYC.zip](../../releases/tag/v0.9.2-beta.6) | [TrueCrimeNYC-linux-x86_64.tar.gz](../../releases/tag/v0.9.2-beta.6) |
 | **Install** | Extract, then put your game files in `assets/` | Extract, then put your game files in `assets/` |
 | **Run** | `TrueCrimeNYC.exe` | `./TrueCrimeNYC` |
 | **Renderer** | Direct3D 12 (default) or Vulkan (`TCNYC_RENDERER=vulkan`) | Vulkan (leave Proton **off** in Steam) |
@@ -52,8 +52,8 @@ The port adds a modern graphics menu, widescreen support, controller and raw mou
 - **Steam Deck and handhelds** — a native SteamOS build with Deck button prompts, tested on a Radeon 890M handheld. See the [Linux / SteamOS guide](README-LINUX.md) for setup on SteamOS.
 - **Fewer stutters** - compiled pipelines are kept between runs and built at start before the first frame, so effects the game has used before do not hitch the first time they appear. A shader or state seen for the first time is compiled on a worker instead of in a draw.
 - **HDR output** — optional HDR on Windows (scRGB or HDR10) and Linux (HDR10 or extended sRGB), with paper white, peak brightness and highlight strength settings.
-- **Widescreen** — up to 32:9 for the 3D view, with the HUD and menus kept in the middle and the intro movies stretched to fill the screen.
-- **Controller and mouse** — Xbox, PlayStation and Switch controllers with hot-plug, rumble and matching button prompts, including Steam Deck glyphs and Xbox prompts for the ROG Ally and Legion Go under Steam Input. Raw mouse aim works in precision aim and snaps onto a lock-on target; keyboard prompts switch to the pedal keys in a car.
+- **Widescreen & ultrawide** — up to 32:9 for the 3D view with widened pedestrian visibility/spawning to the screen edges, optional **Ultrawide HUD at edges** (keeping menus, CompStat, subtitles, and cutscenes centered while moving the gameplay HUD, tutorial boxes, and dual-wield weapons to the corners), and an optional **Keep FMV aspect ratio** toggle.
+- **Controller and mouse** — Xbox, PlayStation and Switch controllers with hot-plug, rumble and matching button prompts, including Steam Deck glyphs and Xbox prompts for the ROG Ally and Legion Go under Steam Input. Raw mouse aim works in precision aim and snaps onto a lock-on target; keyboard prompts switch to pedal keys in vehicles and accurately show bound keys for crouch, precision aim, and tutorials.
 - **European PAL support (experimental)** — the US NTSC disc and both European PAL discs play from the same download; the launcher recognises your disc and starts the right version, with separate saves and settings for each region.
 - **Text and subtitles in French, Spanish or Italian** — with the European Fr/Es/It disc, pick the language in the launcher. Voices stay in English.
 - **Rebind everything** — keyboard, mouse and controller bindings from the launcher or the F10 menu, with button prompts that follow your choices.
@@ -69,7 +69,7 @@ The port adds a modern graphics menu, widescreen support, controller and raw mou
 - **Voice-volume 0 phone-call fix** — phone calls still start (silently) when voice volume is 0, so informant missions and precinct-cleanup messages are not lost.
 - **Human Cargo fix** — the button prompt to push the boss off the cargo container no longer has game-breaking timing, so the mission can be finished reliably.
 - **Keyboard driving** — full steering stays available while accelerating.
-- **Visual fixes** — no ghost copy or dark band from the glow along the frame's edges, building windows show their lit interiors as on the Xbox, and no white flashes in the intro cutscene.
+- **Visual & shadow fixes** — PS2-style live car-body and dry-road reflections, host-side interior shadow wall occlusion (eliminating shadow bleed-through across partition walls on D3D12 and Vulkan), outdoor NPC wall back-projection fix, optional **Stabilize night shadows** toggle, full dojo mirror reflections, road marking/decal fixes, no ghost copy or dark band from glow along the frame's edges, building windows show their lit interiors as on the Xbox, and no white flashes in the intro cutscene.
 - **Quality of life** — 30/60 FPS limiter, saves written safely at shutdown, Unicode and long-path support, and controllers that can be unplugged and plugged back in at any time.
 
 ## Graphics menu
@@ -88,7 +88,9 @@ MSAA is off by default because it is the most demanding option; depth of field w
 | Display mode | Fullscreen, Borderless or Windowed. |
 | Resolution | Desktop or any mode the monitor lists. |
 | Apply display changes | Applies the display mode and resolution. A change that fails puts the previous mode back. |
-| Aspect ratio | Auto, 4:3, 16:10, 16:9, 21:9 or 32:9. The 3D view widens; HUD and menus stay 16:9 in the middle, and the intro movies stretch to fill the screen. 4:3 and the wide shapes take effect after a restart. |
+| Aspect ratio | Auto, 4:3, 16:10, 16:9, 21:9 or 32:9. The 3D view widens (including pedestrian spawn/visibility culling); HUD and menus stay 16:9 in the middle unless **Ultrawide HUD at edges** is enabled. 4:3 and the wide shapes take effect after a restart. |
+| Ultrawide HUD at edges | Moves the gameplay HUD, tutorial/hint boxes, and dual-wield weapons to the ultrawide screen edges while keeping menus, CompStat, save/load screens, subtitles, and cutscenes centered. Off by default. |
+| Keep FMV aspect ratio | Keeps pre-rendered FMVs at their original 4:3 aspect ratio instead of stretching them across widescreen/ultrawide displays. Off by default. |
 | Remove cutscene bars | Hides the black bars above and below cutscenes and the title screen, showing the whole 3D picture. Off by default keeps the game's cinematic framing. |
 | Render scale | 25% to 200% of the output height. |
 | TAA | Temporal anti-aliasing in place of SMAA on the 3D scene, with per-object motion for cars and people. Available on D3D12 and on Vulkan devices with independent blending. Selecting a temporal upscaler replaces TAA. Off by default. |
@@ -100,7 +102,7 @@ MSAA is off by default because it is the most demanding option; depth of field w
 | Pedestrian limit | 15 (Original) to 75: how many full-detail pedestrians at once, and (20 and up) how many pedestrian types load at once, up to 9. Experimental above 30. |
 | Crowd density | Original, 1.5x, 2x or 3x (Experimental): how many pedestrians each spawn point keeps. 3x also raises the crowd budget from 250 to 350. |
 | Traffic density | Original, 1.5x, 2x, 3x, 4x or 5x (4x and 5x Experimental): the ambient car budget and each road spawn point's cap. |
-| Traffic distance | Original (default), 1.5x or 2x: how far away ambient cars appear; they are removed at 4/3 of that range. The car count comes from Traffic density, so a longer distance spreads the same cars more thinly: raise density with it to keep streets busy. |
+| Traffic distance | Original (default) or 1.5x: how far away ambient cars appear; they are removed at 4/3 of that range. The car count comes from Traffic density, so a longer distance spreads the same cars more thinly: raise density with it to keep streets busy. |
 | Anisotropic filtering | Game default, 2x, 4x, 8x or 16x. |
 | MSAA | Off, 2x, 4x or 8x. Off by default: it is the most demanding option. |
 | SMAA | SMAA 1x anti-aliasing on the finished frame. On by default. |
@@ -108,8 +110,9 @@ MSAA is off by default because it is the most demanding option; depth of field w
 | Bloom strength | 50% to 400% of the original bloom, which is very subtle at 100% (the default). |
 | Shadow quality | Original (follows render scale), High (1024x1024) or Ultra (2048x2048) shadow image. Original by default. |
 | Shadow softness | Off, Soft or Softer shadow edges. Off by default. |
+| Stabilize night shadows | Smooths night shadow light transitions between the moon and street lamps so shadows don't pop in and out. Turn off for original Xbox behaviour. On by default. |
 | Depth of field | Distance blur for 3D scenes. On by default. |
-| Ambient occlusion | **Experimental.** GTAO contact shadows in corners and under objects, applied to world geometry only so lights, fog and effects keep their brightness. Off, Half or Full resolution. Off by default. Vertical surfaces (walls, signs and billboards) keep half their AO, which softens the moving band edge there; floors, roads, props and characters keep all of theirs. Windows (D3D12) and Linux (Vulkan). |
+| Ambient occlusion | **Experimental.** GTAO contact shadows in corners and under objects, applied to world geometry only so lights, fog and effects keep their brightness. Off, Quarter, Half or Full resolution. Off by default. Vertical surfaces (walls, signs and billboards) keep half their AO, which softens the moving band edge there; floors, roads, props and characters keep all of theirs. Windows (D3D12) and Linux (Vulkan). |
 | Building seam fix | Experimental: gives detailed buildings priority over simplified city meshes. On by default. |
 | PC contrast | Softer shadow roll-off inspired by the PC version. On by default. |
 | Gamma | 50% to 250%: display gamma for dark scenes. 100% is unchanged and leaves the picture identical. |

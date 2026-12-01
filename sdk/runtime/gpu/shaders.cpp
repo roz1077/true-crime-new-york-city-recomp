@@ -889,7 +889,37 @@ std::string VertexProgramHlsl(const std::vector<uint32_t>& prog, uint16_t regs, 
         s += again;
         s += "        prevPos = oPos;\n    }\n";
     }
+    if ((regs & 2) && s.find("oB0.") == std::string::npos)
+        s += "    oB0.x = saturate(dot(i.v1.xyz, c[180].xyz));\n";
     s += kVsEpilogue;
+    return s;
+}
+
+std::string InteriorShadowDepthVsHlsl(uint16_t regs, uint64_t decode, bool vulkan) {
+    std::string s = Common();
+    s += kVsHelpers;
+    s += VsInputs(regs, decode);
+    s += "    float4 p = float4(i.v0.xyz, 1.0);\n"
+         "    float4 tc = float4(dot(p, c[162]), dot(p, c[163]), dot(p, c[164]), dot(p, c[165]));\n"
+         "    VOut o = (VOut)0;\n";
+    s += vulkan
+             ? "    o.pos = float4(2.0 * tc.x - tc.w, 2.0 * tc.y - tc.w, tc.z * spread[1].x + tc.w * spread[1].y, tc.w);\n"
+             : "    o.pos = float4(2.0 * tc.x - tc.w, tc.w - 2.0 * tc.y, tc.z * spread[1].x + tc.w * spread[1].y, tc.w);\n";
+    if (regs & 2)
+        s += "    o.b0 = float4(saturate(dot(i.v1.xyz, c[180].xyz)), 0, 0, 1);\n";
+    else
+        s += "    o.b0 = float4(1, 0, 0, 1);\n";
+    s += "    o.zclip = float2(1, 1);\n"
+         "    return o;\n"
+         "}\n";
+    return s;
+}
+
+std::string InteriorShadowDepthPsHlsl() {
+    std::string s = Common();
+    s += "void main(VOut i) {\n"
+         "    if (i.b0.x <= 0.05) discard;\n"
+         "}\n";
     return s;
 }
 
@@ -1165,6 +1195,20 @@ std::string PixelHlsl(const PixelKey& k) {
             else if (t.kind == kTexCube && !(cube = Hooks().Cube(t, i, F("tc%d.xyz", i))).empty()) body += F("float4 t%d = %s;\n", i, cube.c_str());
             else if (t.kind) body += F("float4 t%d = tex%d.Sample(smp%d, tc%d.xyz);\n", i, i, i, i);
             else body += F("float4 t%d = float4(1,1,1,1);\n", i);
+            if (i == 0 && k.int_shadow) {
+                // Interior projective shadow receiver: gate by surface orientation to the shadow light
+                // (i.b0.x = saturate(dot(N, L0))) and host-side light-space wall depth map at tex1.
+                body += "{\n"
+                        "    float2 sh_uv = tc0.xy / tc0.w;\n"
+                        "    float sh_vis = smoothstep(0.02, 0.15, i.b0.x);\n"
+                        "    if (spread[1].x != 0.0 && tc0.w > 0.0 && all(sh_uv >= 0.0) && all(sh_uv <= 1.0)) {\n"
+                        "        float sh_z = (tc0.z / tc0.w) * spread[1].x + spread[1].y;\n"
+                        "        float map_z = tex1.SampleLevel(smp1, sh_uv, 0).r;\n"
+                        "        sh_vis *= (sh_z <= map_z + 0.004) ? 1.0 : 0.0;\n"
+                        "    }\n"
+                        "    t0.rgb *= sh_vis;\n"
+                        "}\n";
+            }
             body += Hooks().Fetched(t, i);
             if (t.flags & kTexUnpremul)
                 body += F("t%d.rgb = t%d.a > 0.001 ? saturate(t%d.rgb / t%d.a) : t%d.rgb;\n", i, i, i, i, i);

@@ -288,6 +288,7 @@ uint32_t LetterBinding(uint32_t value, char fallback) {
 void DefaultKeyBindings(KeyBinding (&out)[kKeyBindingCount]) {
     using enum PadInput;
     const uint32_t lower_ls = uint32_t(kLeftStickClickKey - 'A' + 'a');
+    const uint32_t heavy = LetterBinding(g_heavy_attack_key, 0);
     const KeyBinding table[kKeyBindingCount] = {
         {MoveUp, Context::Any, {'w'}},
         {MoveDown, Context::Any, {'s'}},
@@ -295,7 +296,8 @@ void DefaultKeyBindings(KeyBinding (&out)[kKeyBindingCount]) {
         {MoveRight, Context::Any, {'d'}},
         {A, Context::OnFoot, {SDLK_LCTRL, SDLK_RCTRL, MouseKey(3)}},           // light attack
         {B, Context::OnFoot, {'v'}},                                           // grapple / human shield
-        {X, Context::OnFoot, {SDLK_LALT, SDLK_RALT, MouseKey(4), LetterBinding(g_heavy_attack_key, 0)}},
+        heavy ? KeyBinding{X, Context::OnFoot, {heavy, SDLK_LALT, SDLK_RALT, MouseKey(4)}}
+              : KeyBinding{X, Context::OnFoot, {SDLK_LALT, SDLK_RALT, MouseKey(4)}},
         {Y, Context::OnFoot, {SDLK_SPACE, LetterBinding(g_climb_key, 'G')}},  // jump / climb
         {A, Context::Driving, {'w'}},                                          // accelerate
         {B, Context::Driving, {SDLK_SPACE}},                                   // handbrake
@@ -700,19 +702,46 @@ std::string ShortKeyLabel(uint32_t key) {
     if (key >= 'a' && key <= 'z') return std::string(1, char(key - 'a' + 'A'));
     if (key >= '0' && key <= '9') return std::string(1, char(key));
     if (key >= SDLK_F1 && key <= SDLK_F12) return "F" + std::to_string(key - SDLK_F1 + 1);
+    if (key >= SDLK_KP_1 && key <= SDLK_KP_9) return "KP" + std::to_string(key - SDLK_KP_1 + 1);
     switch (key) {
+    case SDLK_KP_0: return "KP0";
+    case SDLK_KP_PLUS: return "KP+";
+    case SDLK_KP_MINUS: return "KP-";
+    case SDLK_KP_MULTIPLY: return "KP*";
+    case SDLK_KP_DIVIDE: return "KP/";
+    case SDLK_KP_PERIOD: return "KP.";
+    case SDLK_KP_ENTER: return "ENT";
     case SDLK_SPACE: return "SPC";
     case SDLK_LCTRL: case SDLK_RCTRL: return "CTL";
     case SDLK_LALT: case SDLK_RALT: return "ALT";
     case SDLK_LSHIFT: case SDLK_RSHIFT: return "SHF";
+    case SDLK_LGUI: case SDLK_RGUI: return "WIN";
+    case SDLK_CAPSLOCK: return "CAP";
     case SDLK_TAB: return "TAB";
     case SDLK_RETURN: return "ENT";
     case SDLK_ESCAPE: return "ESC";
     case SDLK_BACKSPACE: return "BKS";
+    case SDLK_INSERT: return "INS";
+    case SDLK_DELETE: return "DEL";
+    case SDLK_HOME: return "HOM";
+    case SDLK_END: return "END";
+    case SDLK_PAGEUP: return "PGU";
+    case SDLK_PAGEDOWN: return "PGD";
     case SDLK_UP: return "UP";
     case SDLK_DOWN: return "DN";
     case SDLK_LEFT: return "LFT";
     case SDLK_RIGHT: return "RGT";
+    case SDLK_MINUS: return "-";
+    case SDLK_EQUALS: return "=";
+    case SDLK_LEFTBRACKET: return "[";
+    case SDLK_RIGHTBRACKET: return "]";
+    case SDLK_SEMICOLON: return ";";
+    case SDLK_APOSTROPHE: return "'";
+    case SDLK_COMMA: return ",";
+    case SDLK_PERIOD: return ".";
+    case SDLK_SLASH: return "/";
+    case SDLK_BACKSLASH: return "\\";
+    case SDLK_GRAVE: return "`";
     default: break;
     }
     // anything else: the first letters of its name, as far as the font has them
@@ -743,8 +772,9 @@ void PromptLabel(PadInput target, bool driving, char (&out)[8]) {
     } else if (target == PadInput::MoveUp) {
         // single-character movement keys read as one word, like WASD; anything else as MOV
         for (PadInput move : {PadInput::MoveUp, PadInput::MoveLeft, PadInput::MoveDown, PadInput::MoveRight}) {
-            const std::string key = ShortKeyLabel(FirstKey(bindings, move, driving));
-            label = key.size() == 1 && label != "MOV" ? label + key : "MOV";
+            const uint32_t k = FirstKey(bindings, move, driving);
+            const std::string key = k ? ShortKeyLabel(k) : "";
+            label = key.size() == 1 && key != "?" && label != "MOV" ? label + key : "MOV";
         }
     } else {
         const uint32_t key = FirstKey(bindings, target, driving);

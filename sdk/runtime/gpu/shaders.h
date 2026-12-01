@@ -40,6 +40,7 @@ struct PixelKey {
     uint32_t alphatest = 0;  // alpha test on: only then may the shader discard, which turns off early depth tests
     uint32_t ao = 0;         // scene AO: 1 scale by 1 - the occlusion at t4, 3 write view distance (prepass)
     uint32_t motion = 0;     // SV_Target1: 1 = previous-frame UV offset, 2 = guest HUD marker, 3 = FSR reactive coverage
+    uint32_t int_shadow = 0; // interior projective shadow receiver: N·L gate + host light-space wall depth map at t1
     bool operator==(const PixelKey& o) const;
 };
 
@@ -62,6 +63,8 @@ struct FixedKey {
 };
 FixedKey MakeFixedKey(const State& s);
 std::string FixedVertexHlsl(uint16_t regs, bool pretransformed, uint64_t decode = 0, const FixedKey& f = {});
+std::string InteriorShadowDepthVsHlsl(uint16_t regs, uint64_t decode = 0, bool vulkan = false);
+std::string InteriorShadowDepthPsHlsl();
 std::string PixelHlsl(const PixelKey& k);
 // a screen quad's vertex or pixel shader: texture coordinates as the quad was drawn, before its far edges were pulled out
 std::string QuadHlsl(std::string s);

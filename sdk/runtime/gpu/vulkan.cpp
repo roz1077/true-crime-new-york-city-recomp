@@ -1458,6 +1458,44 @@ private:
     bool ultrawide_hud_edges_ = false;   // app::Settings::ultrawide_hud_edges for this frame
     uint64_t world_frame_ = ~0ull;       // frames_ + 1 when full-viewport 3D gameplay geometry drew to the main target
     mutable uint64_t menu_frame_ = ~0ull; // frames_ + 1 when a menu backdrop or cutscene letterbox bar drew
+    mutable uint64_t hint_frame_ = ~0ull; // frames_ + 1 when a top-left tutorial/hint box drew
+    mutable float hint_x0_ = 0, hint_y0_ = 0, hint_x1_ = 0, hint_y1_ = 0;
+    // Host-side light-space wall depth map for interior projective shadows (parity with d3d12.cpp).
+    static constexpr uint32_t kIntShadowSize = 512;
+    AoImage int_sh_depth_{};
+    VkRenderPass int_sh_pass_ = VK_NULL_HANDLE;
+    VkFramebuffer int_sh_fb_ = VK_NULL_HANDLE;
+    VkShaderModule int_sh_ps_ = VK_NULL_HANDLE;
+    uint64_t int_sh_ps_hash_ = 0;
+    std::unordered_map<uint64_t, VkShaderModule> int_sh_vs_;
+    struct IntShadowDraw {
+        VkPipeline depth_pipe = VK_NULL_HANDLE;
+        VkPipeline recv_pipe = VK_NULL_HANDLE;
+        VkDescriptorSet set = VK_NULL_HANDLE;
+        uint32_t offsets[3] = {};
+        uint32_t vb_count = 0;
+        uint32_t vbind[16] = {};
+        VkBuffer vbufs[16] = {};
+        VkDeviceSize voffs[16] = {};
+        VkBuffer ibuf = VK_NULL_HANDLE;
+        VkDeviceSize ioff = 0;
+        VkIndexType itype = VK_INDEX_TYPE_UINT16;
+        uint32_t index_count = 0;
+        uint32_t vertex_count = 0;
+        int32_t base_vertex = 0;
+        VkViewport vp{};
+        VkRect2D sc{};
+        float blend[4] = {};
+        uint32_t stencil = 0;
+        bool has_depth = false;
+    };
+    std::vector<IntShadowDraw> int_sh_draws_;
+    Target* int_sh_rt_ = nullptr;
+    Target* int_sh_ds_ = nullptr;
+    bool int_sh_flushing_ = false;
+    bool EnsureInteriorShadowDepth();
+    VkPipeline EnsureInteriorShadowDepthPipe(const PsoKey& k, const Assembled& a);
+    void FlushInteriorShadows();
 
     // NOOVERWRITE locks: a small ring of finished copies, delivered without waiting for the GPU
     struct LateSlot {
@@ -4670,6 +4708,13 @@ void VulkanBackend::Shutdown() {
         DestroyAoImage(ao_half_);
         DestroyAoImage(ao_occ_);
         DestroyAoImage(ao_zero_);
+        if (int_sh_fb_) vkDestroyFramebuffer(device_, int_sh_fb_, nullptr);
+        if (int_sh_pass_) vkDestroyRenderPass(device_, int_sh_pass_, nullptr);
+        if (int_sh_ps_) vkDestroyShaderModule(device_, int_sh_ps_, nullptr);
+        for (auto& [k, m] : int_sh_vs_)
+            if (m) vkDestroyShaderModule(device_, m, nullptr);
+        int_sh_vs_.clear();
+        DestroyAoImage(int_sh_depth_);
         for (auto& [key, pass] : ao_passes_)
             if (pass) vkDestroyRenderPass(device_, pass, nullptr);
         ao_passes_.clear();
@@ -5800,6 +5845,13 @@ bool VulkanBackend::EnsureAoZero(uint32_t w, uint32_t h) {
     if (ao_zero_.image) {
         EndRecord(true);
         DestroyAoImage(ao_zero_);
+        if (int_sh_fb_) vkDestroyFramebuffer(device_, int_sh_fb_, nullptr);
+        if (int_sh_pass_) vkDestroyRenderPass(device_, int_sh_pass_, nullptr);
+        if (int_sh_ps_) vkDestroyShaderModule(device_, int_sh_ps_, nullptr);
+        for (auto& [k, m] : int_sh_vs_)
+            if (m) vkDestroyShaderModule(device_, m, nullptr);
+        int_sh_vs_.clear();
+        DestroyAoImage(int_sh_depth_);
     }
     if (!CreateAoImage(ao_zero_, w, h, VK_FORMAT_R16_UNORM, 1,
                        VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT))
@@ -6502,6 +6554,199 @@ void VulkanBackend::FlushDeferredScene(std::source_location where) {
     deferred_.clear();
     deferred_plain_.swap(plain);
     deferred_plain_.clear();
+    if (!int_sh_draws_.empty() && !int_sh_flushing_) FlushInteriorShadows();
+}
+
+bool VulkanBackend::EnsureInteriorShadowDepth() {
+    if (!int_sh_ps_) {
+        const std::string src = InteriorShadowDepthPsHlsl();
+        int_sh_ps_hash_ = Hash(src.data(), src.size(), 0x51A0D011ull);
+        int_sh_ps_ = CompileShader(src, shaderc_fragment_shader, "main");
+        if (!int_sh_ps_) return false;
+    }
+    if (int_sh_depth_.image && int_sh_pass_ && int_sh_fb_) return true;
+    if (!int_sh_depth_.image) {
+        if (!CreateAoImage(int_sh_depth_, kIntShadowSize, kIntShadowSize, VK_FORMAT_D32_SFLOAT, 1,
+                           VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT))
+            return false;
+    }
+    if (!int_sh_pass_) {
+        VkAttachmentDescription att{};
+        att.format = VK_FORMAT_D32_SFLOAT;
+        att.samples = VK_SAMPLE_COUNT_1_BIT;
+        att.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+        att.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        att.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        att.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        att.initialLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+        att.finalLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        VkAttachmentReference dref{0, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
+        VkSubpassDescription sub{};
+        sub.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+        sub.pDepthStencilAttachment = &dref;
+        VkSubpassDependency dep[2]{};
+        dep[0].srcSubpass = VK_SUBPASS_EXTERNAL;
+        dep[0].dstSubpass = 0;
+        dep[0].srcStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+        dep[0].dstStageMask = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+        dep[0].srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
+        dep[0].dstAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+        dep[1].srcSubpass = 0;
+        dep[1].dstSubpass = VK_SUBPASS_EXTERNAL;
+        dep[1].srcStageMask = VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+        dep[1].dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+        dep[1].srcAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+        dep[1].dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+        VkRenderPassCreateInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
+        rp.attachmentCount = 1;
+        rp.pAttachments = &att;
+        rp.subpassCount = 1;
+        rp.pSubpasses = &sub;
+        rp.dependencyCount = 2;
+        rp.pDependencies = dep;
+        if (vkCreateRenderPass(device_, &rp, nullptr, &int_sh_pass_) != VK_SUCCESS) return false;
+    }
+    if (!int_sh_fb_) {
+        VkFramebufferCreateInfo fb{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
+        fb.renderPass = int_sh_pass_;
+        fb.attachmentCount = 1;
+        fb.pAttachments = &int_sh_depth_.view;
+        fb.width = kIntShadowSize;
+        fb.height = kIntShadowSize;
+        fb.layers = 1;
+        if (vkCreateFramebuffer(device_, &fb, nullptr, &int_sh_fb_) != VK_SUCCESS) return false;
+    }
+    return true;
+}
+
+VkPipeline VulkanBackend::EnsureInteriorShadowDepthPipe(const PsoKey& k, const Assembled& a) {
+    const uint64_t vs_key = (uint64_t(a.regs) << 48) ^ a.decode ^ 0x51A0D022ull;
+    VkShaderModule& vs = int_sh_vs_[vs_key];
+    if (!vs) {
+        const std::string src = InteriorShadowDepthVsHlsl(a.regs, a.decode, true);
+        vs = CompileShader(src, shaderc_vertex_shader, "main");
+    }
+    if (!vs || !int_sh_ps_ || !int_sh_pass_) return VK_NULL_HANDLE;
+    PsoKey dk = k;
+    dk.vs = vs_key;
+    dk.ps = int_sh_ps_hash_;
+    dk.rtfmt = 0;
+    dk.dsfmt = uint32_t(VK_FORMAT_D32_SFLOAT);
+    dk.zen = 1;
+    dk.zwrite = 1;
+    dk.zfunc = 0x201;  // VK_COMPARE_OP_LESS (closest wall to light wins)
+    dk.cull = 0;
+    dk.ccw = 0;
+    dk.blend = dk.src = dk.dst = dk.op = dk.wmask = dk.motion = dk.a2c = 0;
+    dk.samples = 1;
+    dk.sten = dk.sfunc = dk.smask = dk.swmask = dk.sfail = dk.szfail = dk.spass = 0;
+    if (auto it = pipelines_.find(dk); it != pipelines_.end()) return it->second;
+    VkPipeline pipe = VK_NULL_HANDLE;
+    if (CreatePipeline(dk, vs, int_sh_ps_, pipe, int_sh_pass_)) {
+        pipelines_[dk] = pipe;
+        return pipe;
+    }
+    return VK_NULL_HANDLE;
+}
+
+void VulkanBackend::FlushInteriorShadows() {
+    if (int_sh_draws_.empty() || int_sh_flushing_) return;
+    int_sh_flushing_ = true;
+    auto draws = std::move(int_sh_draws_);
+    int_sh_draws_.clear();
+    Target* rt = std::exchange(int_sh_rt_, nullptr);
+    Target* ds = std::exchange(int_sh_ds_, nullptr);
+    if (DeferredPending()) FlushDeferredScene();
+
+    if (int_sh_depth_.image && int_sh_pass_ && int_sh_fb_ && rt && ds) {
+        BeginRecord();
+        FlushPass();
+        bool any_depth = false;
+        for (const auto& d : draws)
+            if (d.has_depth && d.depth_pipe) {
+                any_depth = true;
+                break;
+            }
+        auto barrier_depth = [&](VkImageLayout to, VkAccessFlags dst_acc, VkPipelineStageFlags dst_stage) {
+            if (int_sh_depth_.layout == to) return;
+            VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+            b.srcAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+            b.dstAccessMask = dst_acc;
+            b.oldLayout = int_sh_depth_.layout;
+            b.newLayout = to;
+            b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            b.image = int_sh_depth_.image;
+            b.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
+            vkCmdPipelineBarrier(cmd_, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, dst_stage, 0, 0, nullptr, 0, nullptr, 1, &b);
+            int_sh_depth_.layout = to;
+        };
+        if (any_depth) {
+            barrier_depth(VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+                          VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                          VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT);
+            VkClearValue clear{};
+            clear.depthStencil = {1.0f, 0};
+            VkRenderPassBeginInfo bi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+            bi.renderPass = int_sh_pass_;
+            bi.framebuffer = int_sh_fb_;
+            bi.renderArea = {{0, 0}, {kIntShadowSize, kIntShadowSize}};
+            bi.clearValueCount = 1;
+            bi.pClearValues = &clear;
+            vkCmdBeginRenderPass(cmd_, &bi, VK_SUBPASS_CONTENTS_INLINE);
+            VkViewport vp{0, 0, float(kIntShadowSize), float(kIntShadowSize), 0, 1};
+            VkRect2D sc{{0, 0}, {kIntShadowSize, kIntShadowSize}};
+            vkCmdSetViewport(cmd_, 0, 1, &vp);
+            vkCmdSetScissor(cmd_, 0, 1, &sc);
+            VkPipeline cur_pipe = VK_NULL_HANDLE;
+            for (const auto& d : draws) {
+                if (!d.has_depth || !d.depth_pipe) continue;
+                if (d.depth_pipe != cur_pipe) {
+                    vkCmdBindPipeline(cmd_, VK_PIPELINE_BIND_POINT_GRAPHICS, d.depth_pipe);
+                    cur_pipe = d.depth_pipe;
+                }
+                vkCmdBindDescriptorSets(cmd_, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout_, 0, 1, &d.set, 3,
+                                        d.offsets);
+                for (uint32_t i = 0; i < d.vb_count; i++)
+                    vkCmdBindVertexBuffers(cmd_, d.vbind[i], 1, &d.vbufs[i], &d.voffs[i]);
+                if (d.ibuf) vkCmdBindIndexBuffer(cmd_, d.ibuf, d.ioff, d.itype);
+                if (d.index_count) vkCmdDrawIndexed(cmd_, d.index_count, 1, 0, d.base_vertex, 0);
+                else vkCmdDraw(cmd_, d.vertex_count, 1, 0, 0);
+            }
+            vkCmdEndRenderPass(cmd_);
+            int_sh_depth_.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        } else {
+            barrier_depth(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_SHADER_READ_BIT,
+                          VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+        }
+
+        // Pass 2: replay interior shadow receivers onto the main scene RT.
+        BeginScenePass(rt, ds, false);
+        if (pass_ != VK_NULL_HANDLE) {
+            VkPipeline cur_pipe = VK_NULL_HANDLE;
+            for (const auto& d : draws) {
+                if (!d.recv_pipe) continue;
+                if (d.recv_pipe != cur_pipe) {
+                    vkCmdBindPipeline(cmd_, VK_PIPELINE_BIND_POINT_GRAPHICS, d.recv_pipe);
+                    cur_pipe = d.recv_pipe;
+                }
+                vkCmdBindDescriptorSets(cmd_, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout_, 0, 1, &d.set, 3,
+                                        d.offsets);
+                vkCmdSetBlendConstants(cmd_, d.blend);
+                vkCmdSetStencilReference(cmd_, VK_STENCIL_FACE_FRONT_AND_BACK, d.stencil);
+                vkCmdSetViewport(cmd_, 0, 1, &d.vp);
+                vkCmdSetScissor(cmd_, 0, 1, &d.sc);
+                for (uint32_t i = 0; i < d.vb_count; i++)
+                    vkCmdBindVertexBuffers(cmd_, d.vbind[i], 1, &d.vbufs[i], &d.voffs[i]);
+                if (d.ibuf) vkCmdBindIndexBuffer(cmd_, d.ibuf, d.ioff, d.itype);
+                if (d.index_count) vkCmdDrawIndexed(cmd_, d.index_count, 1, 0, d.base_vertex, 0);
+                else vkCmdDraw(cmd_, d.vertex_count, 1, 0, 0);
+            }
+            bound_pipe_ = VK_NULL_HANDLE;
+            viewport_valid_ = false;
+        }
+    }
+    int_sh_flushing_ = false;
 }
 
 void VulkanBackend::ResetDeferred(uint32_t ao_wanted) {
@@ -8943,10 +9188,23 @@ float VulkanBackend::UiSqueeze(const State& s, const Assembled& a, const std::ar
             const bool bottom_glyph = (hi - lo) < 24.0f && (y_hi - y_lo) < 34.0f && y_lo > float(height_) * 0.80f;
             const bool top_band = y_hi <= float(height_) * 0.25f;
             const bool bot_band = y_lo >= float(height_) * 0.52f;
+            const bool hint_box = !tex[0] && lo <= float(width_) * 0.12f && y_lo <= float(height_) * 0.15f &&
+                                  y_hi <= float(height_) * 0.45f && (hi - lo) >= float(width_) * 0.12f &&
+                                  hi <= float(width_) * 0.85f;
+            if (hint_box) {
+                hint_frame_ = cur;
+                hint_x0_ = lo;
+                hint_y0_ = y_lo;
+                hint_x1_ = hi;
+                hint_y1_ = y_hi;
+            }
+            const bool in_hint = hint_frame_ == cur && lo >= hint_x0_ - 4.0f && hi <= hint_x1_ + 4.0f &&
+                                 y_lo >= hint_y0_ - 4.0f && y_hi <= hint_y1_ + 4.0f;
             if (!bottom_glyph) {
-                if ((top_band && hi <= float(width_) * 0.35f) || (bot_band && hi <= float(width_) * 0.42f))
+                if (in_hint || (top_band && hi <= float(width_) * 0.35f) ||
+                    (bot_band && hi <= float(width_) * 0.42f))
                     *shift_x = -(1.0f - squeeze);
-                else if ((top_band || bot_band) && lo >= float(width_) * 0.68f)
+                else if ((top_band || bot_band) && lo >= float(width_) * 0.64f)
                     *shift_x = 1.0f - squeeze;
             }
         }
@@ -9160,6 +9418,11 @@ void VulkanBackend::Clear(const State& s, uint32_t count, const uint8_t* rects, 
     if (DeferredPending() && (view_clear || DeferredWrites(rt) || DeferredWrites(ds) ||
                               (rt && deferred_read_targets_.count(rt)) || (ds && deferred_read_targets_.count(ds)))) {
         FlushDeferredScene();
+        BindTargets(s, rt, ds);
+        if (!pass_) return;
+    }
+    if (!int_sh_draws_.empty() && (view_clear || (rt && rt == int_sh_rt_) || (ds && ds == int_sh_ds_))) {
+        FlushInteriorShadows();
         BindTargets(s, rt, ds);
         if (!pass_) return;
     }
@@ -9379,11 +9642,23 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
     const uint8_t ao_roles = ao_mode_ != 0 && scene_sized && !a.pretransformed && scene_view
                                  ? AoRoles(s, samples_colour_rt(), thin_prim)
                                  : 0;
+    // Interior projective shadow receiver: fixed-function subtractive projection of the 256x256
+    // dynamic silhouette target onto main-scene geometry (parity with d3d12.cpp).
+    const bool int_shadow_draw = !int_sh_flushing_ && rt && ds && !a.pretransformed && rt->gw == width_ &&
+                                 rt->gh == height_ && prog && !s.ps && (info[0].flags & kTexTarget) &&
+                                 !info[0].shadow && descs[0].width == 256 && descs[0].height == 256 &&
+                                 SimpleState(s, kMBlendEnable) && SimpleState(s, kMBlendOp) == 0x800B &&
+                                 !SimpleState(s, kMZWriteEnable) && s.rs[kRsZEnable];
+    if (!int_sh_draws_.empty() && !int_shadow_draw && (rt != int_sh_rt_ || a.pretransformed)) {
+        FlushInteriorShadows();
+        BindTargets(s, rt, ds);
+        if (!pass_) return;
+    }
     // Other draws into the open scene list's own targets (screen-space and small-viewport effects
     // between world draws) join the list in order, without an AO role. Drawing them immediately
     // would replay the whole list, AO pass included, before each one.
     const bool joins_scene = DeferredPending() && rt == defer_rt_ && ds == defer_ds_;
-    bool defer_now = defer_scene_ && !defer_abandoned_ && !SimpleState(s, kMCountEnable) &&
+    bool defer_now = !int_shadow_draw && defer_scene_ && !defer_abandoned_ && !SimpleState(s, kMCountEnable) &&
                      ((scene_sized && !a.pretransformed && scene_view) || joins_scene);
     // Only a deferred receiver can get the t4 set at replay. Immediate frames (visibility tests,
     // fallback) must use the game's original pixel shader.
@@ -9404,7 +9679,7 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
         defer_rt_ = rt;
         defer_ds_ = ds;
     }
-    if (!defer_now && DeferredPending()) {
+    if (!defer_now && !int_shadow_draw && DeferredPending()) {
         const bool touches = (rt && (rt == defer_rt_ || deferred_read_targets_.count(rt))) ||
                              (ds && (ds == defer_ds_ || deferred_read_targets_.count(ds)));
         if (touches) {
@@ -9567,8 +9842,10 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
         }
     }
     pk.ao = ao_receiver ? 1 : 0;
+    const bool use_int_shadow = int_shadow_draw && EnsureInteriorShadowDepth();
+    if (use_int_shadow) pk.int_shadow = 1;
     uint64_t pkey = 0;
-    VkShaderModule ps = PixelShaderFor(pk, pkey, !a.pretransformed);
+    VkShaderModule ps = PixelShaderFor(pk, pkey, !a.pretransformed && !use_int_shadow);
     if (!ps && ScenePixelPending(pkey)) return;  // the worker is compiling it
     if (!ps && pk.motion) {
         LOG_FIRST(4, "vulkan: TAA motion pixel shader failed, drawing without motion");
@@ -9783,6 +10060,25 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
             c.texsize[i][0] = float(descs[size_t(i)].width);
             c.texsize[i][1] = float(descs[size_t(i)].height);
         }
+    float int_sh_z_scale = 0.0f, int_sh_z_offset = 0.0f;
+    if (use_int_shadow) {
+        const auto& c164 = s.vsc[164];
+        const auto& c180 = s.vsc[180];
+        const float z_mag = std::max({std::fabs(c164[0]), std::fabs(c164[1]), std::fabs(c164[2]), std::fabs(c164[3])});
+        if (z_mag > 1e-6f) {
+            const float inv = z_mag > 1000.0f ? (1.0f / 16777215.0f) : 1.0f;
+            const float dir = -(c164[0] * c180[0] + c164[1] * c180[1] + c164[2] * c180[2]);
+            if (dir < 0.0f) {
+                int_sh_z_scale = -inv;
+                int_sh_z_offset = 1.0f;
+            } else {
+                int_sh_z_scale = inv;
+                int_sh_z_offset = 0.0f;
+            }
+        }
+        c.spread[1][0] = int_sh_z_scale;
+        c.spread[1][1] = int_sh_z_offset;
+    }
     splits.At("fill constants");
     // The vertex and draw constants are usually unchanged from the previous draw (vsc by the render thread's
     // serial, the draw block by a memcmp): reuse the ring offset instead of copying 5 KB again. Both offsets
@@ -9845,6 +10141,11 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
         key.samplers[i] =
             drawn ? EnsureSampler(s, i, info[size_t(i)], clamp_samplers, drawn->levels, shadow_border[size_t(i)])
                   : white_sampler_;
+    }
+    if (use_int_shadow && int_sh_depth_.view) {
+        key.views[1] = int_sh_depth_.view;
+        key.layouts[1] = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        key.samplers[1] = white_sampler_;
     }
     splits.At("samplers and image infos");
     const uint64_t set_key = Hash(&key, sizeof(key));
@@ -9957,6 +10258,36 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
     const uint32_t stencil_ref = SimpleState(s, kMStencilRef) & 0xFF;
 
     laps.Lap(&perf_record_ms_);
+    if (use_int_shadow) {
+        IntShadowDraw& d = int_sh_draws_.emplace_back();
+        d.has_depth = int_sh_z_scale != 0.0f;
+        d.depth_pipe = d.has_depth ? EnsureInteriorShadowDepthPipe(k, a) : VK_NULL_HANDLE;
+        d.recv_pipe = pipe;
+        d.set = set;
+        std::memcpy(d.offsets, dyn_offsets, sizeof(dyn_offsets));
+        d.vb_count = nb;
+        for (uint32_t i = 0; i < nb; i++) {
+            d.vbind[i] = bound[i];
+            d.vbufs[i] = vbufs[i];
+            d.voffs[i] = offs[i];
+        }
+        d.ibuf = idx_buffer;
+        d.ioff = idx_off;
+        d.itype = idx_type;
+        d.index_count = index_count;
+        d.vertex_count = a.vertex_count;
+        d.base_vertex = a.base_vertex;
+        d.vp = vp;
+        d.sc = sc;
+        std::memcpy(d.blend, blend_color, sizeof(d.blend));
+        d.stencil = stencil_ref;
+        if (int_sh_draws_.size() == 1) {
+            int_sh_rt_ = rt;
+            int_sh_ds_ = ds;
+        }
+        laps.Stop();
+        return;
+    }
     if (defer_now) {
         DeferredDraw& d = deferred_.emplace_back();  // filled in place: the struct is large
         d.pipe = pipe;
@@ -11888,6 +12219,7 @@ void VulkanBackend::Present(const Surface& front) {
     LapTimer present_lap(perf_, &perf_present_ms_);
     SnapshotCamera(frames_);  // the camera this frame was drawn with, for TAA (one frame ahead; see ApplyTaa)
     if (draw_log_) std::fprintf(draw_log_, "FRAME %llu\n", frames_ + 1);
+    if (!int_sh_draws_.empty()) FlushInteriorShadows();
     FlushPass();
     // The scene is submitted without waiting: the CPU records the present pass while the GPU runs it.
     // With two frames in flight the GPU may still be on the previous frame; it is waited for here, after

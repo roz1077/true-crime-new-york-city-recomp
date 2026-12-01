@@ -1503,6 +1503,44 @@ private:
     uint64_t frame_ = 0;
     uint64_t world_frame_ = ~0ull;          // frame_ when full-viewport 3D gameplay geometry drew to the main target
     mutable uint64_t menu_frame_ = ~0ull;   // frame_ when a menu backdrop or cutscene letterbox bar drew
+    mutable uint64_t hint_frame_ = ~0ull;   // frame_ when a top-left tutorial/hint box drew
+    mutable float hint_x0_ = 0, hint_y0_ = 0, hint_x1_ = 0, hint_y1_ = 0;
+    // Host-side light-space wall depth map for interior projective shadows (occludes wall-to-wall bleed-through).
+    static constexpr uint32_t kIntShadowSize = 512;
+    ComPtr<ID3D12Resource> int_sh_depth_;
+    D3D12_RESOURCE_STATES int_sh_depth_state_ = D3D12_RESOURCE_STATE_DEPTH_WRITE;
+    uint32_t int_sh_dsv_ = UINT32_MAX;
+    ComPtr<ID3DBlob> int_sh_ps_;
+    uint64_t int_sh_ps_hash_ = 0;
+    std::unordered_map<uint64_t, ComPtr<ID3DBlob>> int_sh_vs_;
+    struct IntShadowDraw {
+        ID3D12PipelineState* depth_pso = nullptr;
+        ID3D12PipelineState* recv_pso = nullptr;
+        D3D12_GPU_VIRTUAL_ADDRESS vsc = 0;
+        D3D12_GPU_VIRTUAL_ADDRESS dc = 0;
+        uint32_t views = 0;
+        uint32_t samplers = 0;
+        ID3D12Resource* t0 = nullptr;
+        float blend[4] = {};
+        uint32_t stencil = 0;
+        D3D_PRIMITIVE_TOPOLOGY topology = D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
+        D3D12_VIEWPORT vp{};
+        D3D12_RECT rect{};
+        uint32_t vb_count = 0;
+        D3D12_VERTEX_BUFFER_VIEW vbv[16] = {};
+        D3D12_INDEX_BUFFER_VIEW ibv{};
+        uint32_t index_count = 0;
+        uint32_t draw_count = 0;
+        int32_t base_vertex = 0;
+        bool has_depth = false;
+    };
+    std::vector<IntShadowDraw> int_sh_draws_;
+    Target* int_sh_rt_ = nullptr;
+    Target* int_sh_ds_ = nullptr;
+    bool int_sh_flushing_ = false;
+    bool EnsureInteriorShadowDepth();
+    ID3D12PipelineState* EnsureInteriorShadowDepthPso(const PsoKey& k, const Assembled& a);
+    void FlushInteriorShadows();
     // texture view sets made since the descriptor ring last started over, by a hash of their resources and views, to
     // their first slot; resources freed in that time go to the frame's garbage, so no other one takes their address
     std::unordered_map<uint64_t, uint32_t> view_sets_;
@@ -2636,6 +2674,7 @@ void D3D12Backend::Submit(bool wait) {
 void D3D12Backend::Flush() {
     flush_reason_ = "explicit flush";
     if (defer_scene_) FlushDeferredScene();
+    if (!int_sh_draws_.empty()) FlushInteriorShadows();
     Submit(true);
 }
 
@@ -4002,10 +4041,26 @@ float D3D12Backend::UiSqueeze(const State& s, const Assembled& a, const DrawText
             const bool bottom_glyph = (hi - lo) < 24.0f && (y_hi - y_lo) < 34.0f && y_lo > float(guest_h_) * 0.80f;
             const bool top_band = y_hi <= float(guest_h_) * 0.25f;
             const bool bot_band = y_lo >= float(guest_h_) * 0.52f;
+            // Top-left tutorial / hint boxes (untextured translucent backdrop + enclosed text) can extend
+            // past 35% width or 25% height. Latch the box bounds so both the box and every glyph inside it
+            // shift to the left edge together instead of splitting mid-sentence.
+            const bool hint_box = !stages.res[0] && lo <= float(guest_w_) * 0.12f && y_lo <= float(guest_h_) * 0.15f &&
+                                  y_hi <= float(guest_h_) * 0.45f && (hi - lo) >= float(guest_w_) * 0.12f &&
+                                  hi <= float(guest_w_) * 0.85f;
+            if (hint_box) {
+                hint_frame_ = frame_;
+                hint_x0_ = lo;
+                hint_y0_ = y_lo;
+                hint_x1_ = hi;
+                hint_y1_ = y_hi;
+            }
+            const bool in_hint = hint_frame_ == frame_ && lo >= hint_x0_ - 4.0f && hi <= hint_x1_ + 4.0f &&
+                                 y_lo >= hint_y0_ - 4.0f && y_hi <= hint_y1_ + 4.0f;
             if (!bottom_glyph) {
-                if ((top_band && hi <= float(guest_w_) * 0.35f) || (bot_band && hi <= float(guest_w_) * 0.42f))
+                if (in_hint || (top_band && hi <= float(guest_w_) * 0.35f) ||
+                    (bot_band && hi <= float(guest_w_) * 0.42f))
                     *shift_x = -(1.0f - squeeze);
-                else if ((top_band || bot_band) && lo >= float(guest_w_) * 0.68f)
+                else if ((top_band || bot_band) && lo >= float(guest_w_) * 0.64f)
                     *shift_x = 1.0f - squeeze;
             }
         }
@@ -6598,6 +6653,7 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t 
     if (CurrentFrame().used > kUploadSize - kUploadReserve) {
         flush_reason_ = "upload ring full";
         if (defer_scene_ && !bundle_) FlushDeferredScene();
+        if (!int_sh_draws_.empty()) FlushInteriorShadows();
         Submit(true);
     }
     // Keep a margin for this draw's texture views and any resolves/uploads below; a wrap
@@ -6605,6 +6661,7 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t 
     if (CurrentFrame().srv + 48 > kSrvPerFrame) {
         flush_reason_ = "descriptor ring full";
         if (defer_scene_ && !bundle_) FlushDeferredScene();
+        if (!int_sh_draws_.empty()) FlushInteriorShadows();
         Submit(true);
     }
     {
@@ -6629,10 +6686,24 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t 
     // stay immediate so it sees the scene contents it was just made to wait for.
     const bool stage_conflict = defer_flush_conflict_;
 
+    // Interior projective shadow receiver: fixed-function subtractive projection of the 256x256
+    // dynamic silhouette target onto main-scene geometry. Queue these so we can first build a
+    // light-space depth map of all interior walls/floors and reject wall-to-wall bleed-through.
+    const bool int_shadow_draw = !int_sh_flushing_ && bound_rt_ && bound_ds_ && bound_ds_->res && !a.pretransformed &&
+                                 bound_rt_->gw == guest_w_ && bound_rt_->gh == guest_h_ && sh.prog && !s.ps &&
+                                 stages.rt[0] && !stages.info[0].shadow && stages.desc[0] &&
+                                 stages.desc[0]->width == 256 && stages.desc[0]->height == 256 &&
+                                 SimpleState(s, kMBlendEnable) && SimpleState(s, kMBlendOp) == 0x800B &&
+                                 !SimpleState(s, kMZWriteEnable) && s.rs[kRsZEnable];
+    if (!int_sh_draws_.empty() && !int_shadow_draw && (bound_rt_ != int_sh_rt_ || a.pretransformed)) {
+        FlushInteriorShadows();
+        if (!BindTargets(s)) return;
+    }
+
     // Only draws into this frame's single full-size scene target are bundled. A draw that
     // samples a full-size target reads scene contents and stays immediate.
-    bool defer_now = defer_possible && !defer_abandoned_ && !stage_conflict && bound_rt_ && !bound_rt_->depth &&
-                     bound_rt_->gw == guest_w_ && bound_rt_->gh == guest_h_;
+    bool defer_now = !int_shadow_draw && defer_possible && !defer_abandoned_ && !stage_conflict && bound_rt_ &&
+                     !bound_rt_->depth && bound_rt_->gw == guest_w_ && bound_rt_->gh == guest_h_;
     if (defer_now) {
         if (!defer_rt_) {
             defer_rt_ = bound_rt_;
@@ -6679,7 +6750,9 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t 
         DeferredFallback("bundle allocation failed");
     }
     // An immediate draw that touches a pending target must run after the pending bundles.
-    if (!defer_now && DeferredPending()) {
+    // Interior shadow receivers are only queued in int_sh_draws_ here (not drawn yet), so they
+    // must not flush the deferred AO scene on every wall.
+    if (!defer_now && !int_shadow_draw && DeferredPending()) {
         bool hit = (bound_rt_ && defer_writes_.count(bound_rt_->res.Get())) ||
                    (bound_ds_ && defer_writes_.count(bound_ds_->res.Get()));
         if (hit) {
@@ -6805,8 +6878,10 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t 
         }
     }
     pk.ao = ao_receiver ? 1 : 0;
+    const bool use_int_shadow = int_shadow_draw && EnsureInteriorShadowDepth();
+    if (use_int_shadow) pk.int_shadow = 1;
     sh.pkey = Hash(&pk, sizeof(pk));
-    EnsurePixelShader(pk, sh, !a.pretransformed);
+    EnsurePixelShader(pk, sh, !a.pretransformed && !use_int_shadow);
     if (!sh.ps_code) {
         if (SceneShaderPending(sh.ph)) return;  // the worker is compiling it
         if (ao_receiver) {
@@ -6945,6 +7020,76 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t 
         c.ext[0] = 2.0f * taa_jitter_[0] / float(bound_rt_->w);
         c.ext[1] = -2.0f * taa_jitter_[1] / float(bound_rt_->h);
     }
+    }
+    if (use_int_shadow) {
+        const auto& c164 = s.vsc[164];
+        const auto& c180 = s.vsc[180];
+        const float z_mag = std::max({std::fabs(c164[0]), std::fabs(c164[1]), std::fabs(c164[2]), std::fabs(c164[3])});
+        float z_scale = 0.0f, z_offset = 0.0f;
+        if (z_mag > 1e-6f) {
+            const float inv = z_mag > 1000.0f ? (1.0f / 16777215.0f) : 1.0f;
+            const float dir = -(c164[0] * c180[0] + c164[1] * c180[1] + c164[2] * c180[2]);
+            if (dir < 0.0f) {
+                z_scale = -inv;
+                z_offset = 1.0f;
+            } else {
+                z_scale = inv;
+                z_offset = 0.0f;
+            }
+        }
+        c.spread[1][0] = z_scale;
+        c.spread[1][1] = z_offset;
+        LOG_FIRST(2, "d3d12: interior shadow receiver c164=(%.5g %.5g %.5g %.5g) c180=(%.4g %.4g %.4g) z_scale=%.5g z_off=%.2g",
+                  c164[0], c164[1], c164[2], c164[3], c180[0], c180[1], c180[2], z_scale, z_offset);
+        stages.res[1] = int_sh_depth_.Get();
+        stages.sv[1] = {};
+        stages.sv[1].Format = kDepthRead;
+        stages.sv[1].ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+        stages.sv[1].Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        stages.sv[1].Texture2D.MipLevels = 1;
+        {
+            PerfScope perf_consts{g_perf.consts};
+            if (!UploadConstants(s, sh, k, stages, size, c)) return;
+        }
+        if (cap_) {
+            cap_ao_ = 0;
+            CaptureDraw(s, prim, count, k, c, stages, sh.vkey);
+            fprintf(cap_, " ao 0");
+            EndDrawCapture(s, a, count, c);
+            CaptureShaders(s, a, sh, pk);
+        }
+        {
+            PerfScope perf_views{g_perf.views};
+            SetTextureViewsAndSamplers(s, a, stages);
+        }
+        D3D12_VERTEX_BUFFER_VIEW vbv[16];
+        D3D12_INDEX_BUFFER_VIEW ibv{};
+        if (!UploadGeometry(a, vbv, &ibv)) return;
+        IntShadowDraw d{};
+        d.has_depth = z_scale != 0.0f;
+        d.depth_pso = d.has_depth ? EnsureInteriorShadowDepthPso(k, a) : nullptr;
+        d.recv_pso = pso;
+        d.vsc = binds_.vsc;
+        d.dc = binds_.dc;
+        d.views = binds_.views;
+        d.samplers = binds_.samplers;
+        d.t0 = stages.res[0];
+        Color(SimpleState(s, kMBlendColor), d.blend);
+        d.stencil = SimpleState(s, kMStencilRef);
+        d.topology = PrimitiveTopology(a);
+        ViewportScissorFor(s, size.w, size.h, c.tscale[2], d.vp, d.rect, c.ext[2]);
+        d.vb_count = std::min<uint32_t>(a.buffer_count, 16);
+        std::memcpy(d.vbv, vbv, d.vb_count * sizeof(vbv[0]));
+        d.ibv = ibv;
+        d.index_count = a.index_count;
+        d.draw_count = a.draw_count;
+        d.base_vertex = int32_t(a.base_vertex);
+        if (int_sh_draws_.empty()) {
+            int_sh_rt_ = bound_rt_;
+            int_sh_ds_ = bound_ds_;
+        }
+        int_sh_draws_.push_back(d);
+        return;
     }
     {
         PerfScope perf_consts{g_perf.consts};
@@ -7443,6 +7588,170 @@ void D3D12Backend::FlushDeferredScene() {
     }
     flush_reason_ = nullptr;
     Begin();
+    if (!int_sh_draws_.empty()) FlushInteriorShadows();
+}
+
+bool D3D12Backend::EnsureInteriorShadowDepth() {
+    if (!int_sh_ps_) {
+        const std::string src = InteriorShadowDepthPsHlsl();
+        int_sh_ps_hash_ = Hash(src.data(), src.size(), 0x51A0D011ull);
+        int_sh_ps_ = LoadShaderSource(src, int_sh_ps_hash_, "main", "ps_5_0");
+        if (!int_sh_ps_) return false;
+    }
+    if (int_sh_depth_) return true;
+    if (int_sh_dsv_ == UINT32_MAX) {
+        if (free_dsv_.empty()) return false;
+        int_sh_dsv_ = free_dsv_.back();
+        free_dsv_.pop_back();
+    }
+    D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_DEFAULT};
+    D3D12_RESOURCE_DESC td = Texture2DDesc(kDepthTypeless, kIntShadowSize, kIntShadowSize);
+    td.Flags = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
+    D3D12_CLEAR_VALUE cv{};
+    cv.Format = kDepthFormat;
+    cv.DepthStencil.Depth = 1.0f;
+    int_sh_depth_state_ = D3D12_RESOURCE_STATE_DEPTH_WRITE;
+    if (FAILED(dev_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &td, int_sh_depth_state_, &cv,
+                                             IID_PPV_ARGS(&int_sh_depth_)))) {
+        LOGE("d3d12: interior shadow depth target could not be created");
+        return false;
+    }
+    D3D12_DEPTH_STENCIL_VIEW_DESC dv{};
+    dv.Format = kDepthFormat;
+    dv.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
+    dev_->CreateDepthStencilView(int_sh_depth_.Get(), &dv, Cpu(dsv_heap_.Get(), int_sh_dsv_, dsv_inc_));
+    return true;
+}
+
+ID3D12PipelineState* D3D12Backend::EnsureInteriorShadowDepthPso(const PsoKey& k, const Assembled& a) {
+    const uint64_t vs_key = (uint64_t(a.regs) << 48) ^ a.decode ^ 0x51A0D022ull;
+    auto& vs = int_sh_vs_[vs_key];
+    if (!vs) {
+        const std::string src = InteriorShadowDepthVsHlsl(a.regs, a.decode);
+        vs = LoadShaderSource(src, Hash(src.data(), src.size(), vs_key), "main", "vs_5_0");
+    }
+    if (!vs || !int_sh_ps_) return nullptr;
+    PsoKey dk = k;
+    dk.vs = vs_key;
+    dk.ps = int_sh_ps_hash_;
+    dk.has_rt = 0;
+    dk.rtfmt = DXGI_FORMAT_UNKNOWN;
+    dk.has_ds = 1;
+    dk.zen = 1;
+    dk.zwrite = 1;
+    dk.zfunc = 0x204;  // ReversedCmp(0x204) == D3D12_COMPARISON_FUNC_LESS (closest wall to light wins)
+    dk.cull = 0;
+    dk.blend = dk.src = dk.dst = dk.op = dk.wmask = dk.motion = dk.a2c = 0;
+    dk.samples = 1;
+    dk.sten = dk.sfunc = dk.smask = dk.swmask = dk.sfail = dk.szfail = dk.spass = 0;
+    return EnsurePipeline(dk, vs.Get(), int_sh_ps_.Get(), false);
+}
+
+void D3D12Backend::FlushInteriorShadows() {
+    if (int_sh_draws_.empty() || int_sh_flushing_) return;
+    int_sh_flushing_ = true;
+    auto draws = std::move(int_sh_draws_);
+    int_sh_draws_.clear();
+    Target* rt = std::exchange(int_sh_rt_, nullptr);
+    Target* ds = std::exchange(int_sh_ds_, nullptr);
+    if (defer_scene_ && DeferredPending() && !bundle_) FlushDeferredScene();
+
+    if (int_sh_depth_ && rt && rt->res && ds && ds->res) {
+        // Pass 1: render light-facing interior walls & floors into the 512x512 light-space depth map.
+        bool any_depth = false;
+        for (const auto& d : draws)
+            if (d.has_depth && d.depth_pso) {
+                any_depth = true;
+                break;
+            }
+        if (any_depth) {
+            Transition(int_sh_depth_.Get(), int_sh_depth_state_, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+            const D3D12_CPU_DESCRIPTOR_HANDLE dsv = Cpu(dsv_heap_.Get(), int_sh_dsv_, dsv_inc_);
+            cl_->OMSetRenderTargets(0, nullptr, FALSE, &dsv);
+            cl_->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
+            D3D12_VIEWPORT vp{0, 0, float(kIntShadowSize), float(kIntShadowSize), 0, 1};
+            D3D12_RECT rect{0, 0, LONG(kIntShadowSize), LONG(kIntShadowSize)};
+            cl_->RSSetViewports(1, &vp);
+            cl_->RSSetScissorRects(1, &rect);
+            cl_->SetGraphicsRootSignature(root_.Get());
+            ID3D12DescriptorHeap* heaps[] = {srv_heap_.Get(), smp_heap_.Get()};
+            cl_->SetDescriptorHeaps(2, heaps);
+            ID3D12PipelineState* cur_pso = nullptr;
+            D3D_PRIMITIVE_TOPOLOGY cur_topo = D3D_PRIMITIVE_TOPOLOGY_UNDEFINED;
+            for (const auto& d : draws) {
+                if (!d.has_depth || !d.depth_pso) continue;
+                if (d.depth_pso != cur_pso) {
+                    cl_->SetPipelineState(d.depth_pso);
+                    cur_pso = d.depth_pso;
+                }
+                if (d.topology != cur_topo) {
+                    cl_->IASetPrimitiveTopology(d.topology);
+                    cur_topo = d.topology;
+                }
+                cl_->SetGraphicsRootConstantBufferView(0, d.vsc);
+                cl_->SetGraphicsRootConstantBufferView(1, d.dc);
+                cl_->IASetVertexBuffers(0, d.vb_count, d.vbv);
+                if (d.index_count) {
+                    cl_->IASetIndexBuffer(&d.ibv);
+                    cl_->DrawIndexedInstanced(d.index_count, 1, 0, d.base_vertex, 0);
+                } else {
+                    cl_->DrawInstanced(d.draw_count, 1, 0, 0);
+                }
+            }
+            Transition(int_sh_depth_.Get(), int_sh_depth_state_, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        }
+        Transition(int_sh_depth_.Get(), int_sh_depth_state_, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+
+        // Pass 2: replay the interior shadow receiver draws onto the main scene RT with wall depth occlusion.
+        Transition(rt->res.Get(), rt->state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        Transition(ds->res.Get(), ds->state, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+        const D3D12_CPU_DESCRIPTOR_HANDLE rtv = Cpu(rtv_heap_.Get(), rt->view, rtv_inc_);
+        const D3D12_CPU_DESCRIPTOR_HANDLE dsv = Cpu(dsv_heap_.Get(), ds->view, dsv_inc_);
+        cl_->OMSetRenderTargets(1, &rtv, FALSE, &dsv);
+        cl_->SetGraphicsRootSignature(root_.Get());
+        ID3D12DescriptorHeap* heaps[] = {srv_heap_.Get(), smp_heap_.Get()};
+        cl_->SetDescriptorHeaps(2, heaps);
+        BindAoView(false);
+        ID3D12PipelineState* cur_pso = nullptr;
+        D3D_PRIMITIVE_TOPOLOGY cur_topo = D3D_PRIMITIVE_TOPOLOGY_UNDEFINED;
+        uint32_t cur_views = UINT32_MAX, cur_samplers = UINT32_MAX;
+        for (const auto& d : draws) {
+            if (!d.recv_pso) continue;
+            if (d.recv_pso != cur_pso) {
+                cl_->SetPipelineState(d.recv_pso);
+                cur_pso = d.recv_pso;
+            }
+            if (d.topology != cur_topo) {
+                cl_->IASetPrimitiveTopology(d.topology);
+                cur_topo = d.topology;
+            }
+            cl_->SetGraphicsRootConstantBufferView(0, d.vsc);
+            cl_->SetGraphicsRootConstantBufferView(1, d.dc);
+            if (d.views != cur_views) {
+                cl_->SetGraphicsRootDescriptorTable(2, Gpu(srv_heap_.Get(), d.views, srv_inc_));
+                cur_views = d.views;
+            }
+            if (d.samplers != cur_samplers) {
+                cl_->SetGraphicsRootDescriptorTable(3, Gpu(smp_heap_.Get(), d.samplers, smp_inc_));
+                cur_samplers = d.samplers;
+            }
+            cl_->RSSetViewports(1, &d.vp);
+            cl_->RSSetScissorRects(1, &d.rect);
+            cl_->OMSetBlendFactor(d.blend);
+            cl_->OMSetStencilRef(d.stencil);
+            cl_->IASetVertexBuffers(0, d.vb_count, d.vbv);
+            if (d.index_count) {
+                cl_->IASetIndexBuffer(&d.ibv);
+                cl_->DrawIndexedInstanced(d.index_count, 1, 0, d.base_vertex, 0);
+            } else {
+                cl_->DrawInstanced(d.draw_count, 1, 0, 0);
+            }
+        }
+        binds_ = {};
+        bound_rt_ = rt;
+        bound_ds_ = ds;
+    }
+    int_sh_flushing_ = false;
 }
 
 // Point the AO root table (parameter 4) at the occlusion target, or at the permanent null view,
@@ -7981,6 +8290,7 @@ void D3D12Backend::Clear(const State& s, uint32_t count, const uint8_t* rects, u
         if (!bundle_) DeferredBarrier("clear touched a deferred target");
         else DeferredFallback("clear touched a deferred target");
     }
+    if (!int_sh_draws_.empty() && ((rt && rt == int_sh_rt_) || (ds && ds == int_sh_ds_))) FlushInteriorShadows();
     if (scene_clear) {
         LOG_FIRST(4, "d3d12: deferred scene clear rt %08X ds %08X flags %X", rt ? rt->data : 0, ds ? ds->data : 0,
                   flags);
@@ -10160,6 +10470,7 @@ void D3D12Backend::Present(const Surface& front) {
     PerfScope perf_present{g_perf.present};
     flush_reason_ = "present";
     if (defer_scene_) FlushDeferredScene();
+    if (!int_sh_draws_.empty()) FlushInteriorShadows();
     EndGeometryTrace();
     if (diag::Perf()) ReportFlushStats();
     // Diagnostic: TCNYC_CAPTURE_AT=<frame> starts an F3-style capture without input.
@@ -10406,6 +10717,7 @@ void D3D12Backend::ApplySettings() {
     const bool want_defer = defer_forced_ || render_.ao != 0;
     if (want_defer != defer_scene_) {
         if (defer_scene_) FlushDeferredScene();
+    if (!int_sh_draws_.empty()) FlushInteriorShadows();
         defer_scene_ = want_defer;
         defer_abandoned_ = false;
         defer_ao_applied_ = false;
