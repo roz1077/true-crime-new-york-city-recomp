@@ -55,6 +55,17 @@ if ! grep -qx 'TCNYC_PAL:BOOL=ON' "$PAL_BUILD/CMakeCache.txt" ||
     echo "Expected separate NTSC and PAL CMake build directories." >&2
     exit 1
 fi
+for build_dir in "$BUILD" "$PAL_BUILD" "$PAL_EU_BUILD"; do
+    if [ -f "$build_dir/CMakeCache.txt" ] &&
+       grep -Eq '^TCNYC_DEV_TOOLS:BOOL=(ON|TRUE|1|YES)$' "$build_dir/CMakeCache.txt"; then
+        echo "$build_dir was configured with TCNYC_DEV_TOOLS=ON. Reconfigure with -DTCNYC_DEV_TOOLS=OFF before packaging." >&2
+        exit 1
+    fi
+    if grep -qa 'TCNYC-DEV-TOOLS-BUILD' "$build_dir/TrueCrimeNYC"; then
+        echo "$build_dir/TrueCrimeNYC contains the developer debug tools (TCNYC-DEV-TOOLS-BUILD). Rebuild with -DTCNYC_DEV_TOOLS=OFF before packaging." >&2
+        exit 1
+    fi
+done
 for file in README-LINUX.md README.md sdk/THIRD_PARTY.txt sdk/LICENSE; do
     if [ ! -f "$REPO/$file" ]; then
         echo "Missing package input: $REPO/$file" >&2

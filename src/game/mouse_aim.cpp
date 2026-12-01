@@ -84,12 +84,6 @@
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 
-#if TCNYC_DEV_TOOLS
-namespace game {
-void WatchCameraMatrix(uint32_t camera);
-}
-#endif
-
 namespace {
 
 constexpr uint32_t kGame = TC_ADDR(0x360E00);   // [0x360E00] -> game/session object
@@ -513,9 +507,6 @@ void RunControllerAim(X86Context &ctx, uint8_t *base, GuestFunc original, GameCu
 // the requested yaw there, after their own target/transition calculations.
 X86_EXTERN_FUNC(__imp__sub_0002E200);
 X86_FUNC(sub_0002E200) {
-#if TCNYC_DEV_TOOLS
-    game::WatchCameraMatrix(ctx.ecx);
-#endif
     CameraUpdateScope scope;
     const uint32_t camera = ctx.ecx;
     const uint32_t controller = camera ? Rd(base, camera + kActive) : 0;

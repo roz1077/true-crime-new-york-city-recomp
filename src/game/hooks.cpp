@@ -16,10 +16,6 @@
 #include "xdk/d3d8.h"
 #include "xdk/hle.h"
 
-namespace {
-void WatchFlareFlagIfRequested();
-}
-
 // 0x26381D: XAPI helper (HANDLE file), stdcall. References the file object,
 // asks IoQueryVolumeInformation for the file system name and, for "FATX" or
 // "GDFX", reads a position from the kernel's device object (FileObject+8),
@@ -263,7 +259,6 @@ X86_FUNC(sub_000C3750) {
 // bad pointer from its data block; if it does not, the slot is overwritten later.
 X86_EXTERN_FUNC(__imp__sub_0013C8F0);
 X86_FUNC(sub_0013C8F0) {
-    WatchFlareFlagIfRequested();
     const uint32_t self = ctx.ecx;
     __imp__sub_0013C8F0(ctx, base);
     if (!mem::IsCommitted(self + 0x7Cu)) return;
@@ -295,127 +290,16 @@ void WatchEffectSlot8IfRequested() {
     if (!mem::IsCommitted(slot + 0x7Cu)) return;
     kernel::InstallGuestWatch(slot + 0x70u, 8);
 }
-
-// XBE_FLARE_WATCH=1: hardware write watchpoint on the z lane of the flare screen-space
-// origin at 0x370008. The crash used a z of -1.022e9, which the flare-cell bitmask then
-// treats as an unsigned index. Log only writes that leave a coordinate outside the
-// game's +100000 bias, so ordinary per-frame updates are stepped over silently.
-void WatchFlareFlagIfRequested() {
-    static const bool requested = DevEnv("XBE_FLARE_WATCH") != nullptr;
-    if (!requested) return;
-    static bool logged = false;
-    if (!logged) {
-        logged = true;
-        LOGR("flare watch: origin %08X %08X %08X %08X before install", kernel::R32(TC_ADDR(0x370000u)),
-             kernel::R32(TC_ADDR(0x370004u)), kernel::R32(TC_ADDR(0x370008u)),
-             kernel::R32(TC_ADDR(0x37000Cu)));
-    }
-    // The write watch is installed on the gameplay camera's matrix by the sub_0021EC70 wrapper,
-    // once the camera object exists and its matrix is about to be used.
-}
-
-float GuestFloat(uint32_t va) {
-    const uint32_t bits = kernel::R32(va);
-    float value;
-    std::memcpy(&value, &bits, sizeof(value));
-    return value;
-}
 }  // namespace
-
-#if TCNYC_DEV_TOOLS
-namespace game {
-// Called from the shared camera update before it writes the camera matrix, and as a fallback
-// from the world-matrix builder. Follows the gameplay camera across level loads.
-void WatchCameraMatrix(uint32_t camera) {
-    static const bool trace = DevEnv("XBE_FLARE_WATCH") != nullptr;
-    if (!trace || !camera) return;
-    uint32_t current = 0;
-    if (mem::IsCommitted(TC_ADDR(0x360E00u))) {
-        const uint32_t game = kernel::R32(TC_ADDR(0x360E00u));
-        if (game && mem::IsCommitted(game + 0xACu)) current = kernel::R32(game + 0xACu);
-    }
-    if (camera != current) return;
-    static uint32_t watched = 0;
-    if (camera == watched) return;
-    watched = camera;
-    // The camera's local matrix is copied from its active look controller's first row. Watch the
-    // controller when it is present: that is where the position is first written.
-    uint32_t target = camera + 0x78u;
-    uint32_t controller = mem::IsCommitted(camera + 0x34u) ? kernel::R32(camera + 0x34u) : 0;
-    if (controller && mem::IsCommitted(controller + 0x0Cu)) target = controller + 0x08u;
-    if (!kernel::GuestWatchActive())
-        kernel::InstallGuestWatch(target, 8);
-    else
-        kernel::MoveGuestWatch(target, 8);
-    LOGR("controller watch: camera %08X controller %08X row %08X %08X %08X %08X", camera, controller,
-         controller && mem::IsCommitted(controller + 0x0Cu) ? kernel::R32(controller) : 0,
-         controller && mem::IsCommitted(controller + 0x0Cu) ? kernel::R32(controller + 4u) : 0,
-         controller && mem::IsCommitted(controller + 0x0Cu) ? kernel::R32(controller + 8u) : 0,
-         controller && mem::IsCommitted(controller + 0x0Cu) ? kernel::R32(controller + 0xCu) : 0);
-}
-}  // namespace game
-#endif
-
-#if TCNYC_DEV_TOOLS
-// XBE_FLARE_WATCH also logs the scene-graph node chain behind a world matrix whose
-// translation has left the world. The flare crash's origin came from this matrix.
-X86_EXTERN_FUNC(__imp__sub_0021EC70);
-X86_FUNC(sub_0021EC70) {
-    static const bool trace = DevEnv("XBE_FLARE_WATCH") != nullptr;
-    const uint32_t self = ctx.ecx;
-    const uint32_t out = mem::IsCommitted(ctx.esp + 4u) ? X86_MEM32(ctx.esp + 4u) : 0;
-    __imp__sub_0021EC70(ctx, base);
-    if (!trace) return;
-
-    // The gameplay camera's local matrix is rebuilt on level loads; follow the current one.
-    uint32_t camera = 0;
-    if (mem::IsCommitted(TC_ADDR(0x360E00u))) {
-        const uint32_t game = kernel::R32(TC_ADDR(0x360E00u));
-        if (game && mem::IsCommitted(game + 0xACu)) camera = kernel::R32(game + 0xACu);
-    }
-    game::WatchCameraMatrix(camera);
-
-    if (!out || !mem::IsCommitted(out + 0x3Cu)) return;
-    bool huge = false;
-    for (uint32_t off = 0; off < 0x40u; off += 4u) {
-        if (!mem::IsCommitted(out + off)) return;
-        const float value = GuestFloat(out + off);
-        if (std::isfinite(value) && std::fabs(value) > 1000000.0f) huge = true;
-    }
-    if (!huge) return;
-    static std::atomic<int> logged{0};
-    if (logged.fetch_add(1, std::memory_order_relaxed) >= 4) return;
-    LOGE("camera matrix huge: self %08X out %08X", self, out);
-    for (uint32_t i = 0; i < 4; i++)
-        LOGE("  out+%02X %08X %08X %08X %08X", i * 0x10u, X86_MEM32(out + i * 0x10u),
-             X86_MEM32(out + i * 0x10u + 4u), X86_MEM32(out + i * 0x10u + 8u),
-             X86_MEM32(out + i * 0x10u + 0xCu));
-    uint32_t node = self;
-    for (uint32_t depth = 0; depth < 8 && node && mem::IsCommitted(node + 0x7Cu); depth++) {
-        const uint32_t parent = X86_MEM32(node + 0x28u);
-        LOGE("  node %08X parent %08X +40 %08X %08X %08X %08X", node, parent, X86_MEM32(node + 0x40u),
-             X86_MEM32(node + 0x44u), X86_MEM32(node + 0x48u), X86_MEM32(node + 0x4Cu));
-        LOGE("       +50 %08X %08X %08X %08X", X86_MEM32(node + 0x50u), X86_MEM32(node + 0x54u),
-             X86_MEM32(node + 0x58u), X86_MEM32(node + 0x5Cu));
-        LOGE("       +60 %08X %08X %08X %08X", X86_MEM32(node + 0x60u), X86_MEM32(node + 0x64u),
-             X86_MEM32(node + 0x68u), X86_MEM32(node + 0x6Cu));
-        LOGE("       +70 %08X %08X %08X %08X", X86_MEM32(node + 0x70u), X86_MEM32(node + 0x74u),
-             X86_MEM32(node + 0x78u), X86_MEM32(node + 0x7Cu));
-        node = parent;
-    }
-}
-#endif
 
 X86_EXTERN_FUNC(__imp__sub_00141D40);
 X86_FUNC(sub_00141D40) {
     WatchEffectSlot8IfRequested();
-    WatchFlareFlagIfRequested();
     __imp__sub_00141D40(ctx, base);
 }
 
 X86_EXTERN_FUNC(__imp__sub_00141660);
 X86_FUNC(sub_00141660) {
     WatchEffectSlot8IfRequested();
-    WatchFlareFlagIfRequested();
     __imp__sub_00141660(ctx, base);
 }
