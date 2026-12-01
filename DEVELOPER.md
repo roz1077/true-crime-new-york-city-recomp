@@ -5,8 +5,9 @@ DLSS build, and the switches that help when testing or reporting a problem. For 
 [Building from source](README.md#building-from-source) in the main README first; everything here starts from a
 checkout that already builds.
 
-Developer and DLSS builds are for your own use. Release packages are made from the plain release build, and the
-packaging script refuses a developer build.
+Developer builds are for your own use. Release packages are made from the plain release build, and the packaging
+script refuses a developer build. DLSS is optional; a package built with the SDK bundles NVIDIA's runtime library
+and RTX SDK licence.
 
 ## Windows developer build (F9 menu)
 
@@ -93,9 +94,10 @@ rough edges and please report what you find. It needs:
 - NVIDIA's DLSS SDK. Clone [NVIDIA/DLSS](https://github.com/NVIDIA/DLSS) with Git LFS installed, so its library
   files are downloaded and not left as LFS pointers. By using it you accept NVIDIA's licence in that repository.
 
-NVIDIA's SDK is not part of this repository, and DLSS files are not included in release packages. NVIDIA's licence
-sets conditions (NVIDIA branding and their approval) for distributing an application that includes DLSS, so keep
-DLSS builds to yourself.
+NVIDIA's SDK is not part of this repository. Packages built with the SDK carry only the platform DLSS runtime
+library and NVIDIA's RTX SDK licence; the SDK headers and static libraries are not included. NVIDIA's licence sets
+conditions (NVIDIA branding and their approval) for distributing an application that includes DLSS, so review
+those terms before publishing a DLSS-enabled package.
 
 ### Windows
 
