@@ -35,7 +35,7 @@
   - Capped **Traffic distance** to `1.5x` (removing `2x`, which spawned vehicles too far away).
 - **Launcher layout cleanup.** Aligned dropdowns and checkboxes into clean rows across Display, Image Quality,
   Lighting & Effects, Colour, Textures, and Audio.
-- Fixed a crash during the **Verticals** mission opening cutscene caused by a wild read in the light/flare pass when
+- Fixed a crash during the **Vertigo** mission opening cutscene caused by a wild read in the light/flare pass when
   the camera was outside the world. The cell bitmap computed its 16x16 index with a signed remainder; a large negative
   camera coordinate produced `0x1FFFFFFF` after the shift and the byte read left guest memory. The remainder is now
   kept in 0..15, the same wrap the bitmap uses.
