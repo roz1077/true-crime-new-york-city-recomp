@@ -903,16 +903,17 @@ X86_EXTERN_FUNC(__imp__sub_00144250);
 X86_FUNC(sub_00144250) {
     if (Trace()) TraceHit(27, ctx, base);
     // Dry-road reflective sheen: 0x144250 skips the blurred planar road reflection
-    // when [0x37F7B8] <= 0. Applying a subtle minimum floor (default 0.70, tunable
+    // when [0x37F7B8] <= 0. Applying a subtle minimum floor (default 0.28, tunable
     // up to 6.0 or disabled with TCNYC_ROAD_SHEEN=0) restores the PS2-style
     // streetlight sheen on dry asphalt while leaving interiors (early-exit at
-    // 0x144270) and rain intact.
+    // 0x144270) and rain intact. Values above the dry-road range select the wet
+    // reflection path, which leaves dry asphalt dark, so keep the default low.
     static const float min_road_sheen = [] {
         const char *env = DevEnv("TCNYC_ROAD_SHEEN");
-        if (!env || !env[0]) return 0.70f;
+        if (!env || !env[0]) return 0.28f;
         char *end = nullptr;
         const float v = std::strtof(env, &end);
-        if (end == env || !(v >= 0.0f)) return 0.70f;
+        if (end == env || !(v >= 0.0f)) return 0.28f;
         return v > 6.0f ? 6.0f : v;
     }();
     constexpr uint32_t kRoadWetness = TC_ADDR(0x37F7B8u);

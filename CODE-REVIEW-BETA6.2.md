@@ -32,9 +32,12 @@ Beta 6.2 is the unreleased work on top of Beta 6.1 (`7c2090e`, tag `v0.9.2-beta.
    save with the custom files removed, it could choose an index the manager no longer has. `MigrateLegacyExtraSlots()`
    copies the old ratings into the host-side list and clears the unused slots when the Music Player list is built and
    before the radio picks a song.
-4. **Unused base pointer in `ScopedTrafficUsedAdjust`** was removed from the destructor path (the guest-memory macro
+4. **Dry-road sheen path.** The initial 6.2 change raised the dry-road sheen floor from `0.28` to `0.70`. The 6.2
+   captures show that value selecting the wet-road reflection path: dry asphalt goes dark and loses the streetlight
+   sheen. The default is restored to `0.28`; `TCNYC_ROAD_SHEEN` still accepts up to `6.0` for testing.
+5. **Unused base pointer in `ScopedTrafficUsedAdjust`** was removed from the destructor path (the guest-memory macro
    needs the member, so `base_` itself stays).
-5. **Release metadata and docs** updated: `0.9.2-beta.6.2` / `0.9.2.602`, README badge and download links, Object detail
+6. **Release metadata and docs** updated: `0.9.2-beta.6.2` / `0.9.2.602`, README badge and download links, Object detail
    wording (6x, parked cars), 128 custom songs, HUD toggle row, and developer switches.
 
 ## Verification run

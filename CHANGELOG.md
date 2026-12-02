@@ -24,8 +24,9 @@
 - **Fixed wet-road and blurred planar reflections flickering by camera angle/position.** During the 2D reflection
   blur pass (`sub_0005E4C0`), re-binding the `256×256` reflection target re-attached the stale 3D reflection depth
   buffer without Z-testing disabled, causing reflected geometry depth to clip out the blurred reflection quad.
-  Depth re-attachment is now suspended during `sub_0005E4C0`. The default dry-road sheen is also stronger
-  (`0.28` to `0.70`), and `TCNYC_ROAD_SHEEN` accepts values up to `6.0`.
+  Depth re-attachment is now suspended during `sub_0005E4C0`. The dry-road sheen default stays at `0.28` (values
+  above the dry-road range select the wet reflection path and can leave dry asphalt dark), and `TCNYC_ROAD_SHEEN`
+  accepts values up to `6.0`.
 - The fixes apply to the US disc and both European PAL discs.
 
 ## 0.9.2.6.1 - Beta 6.1 (2026-12-02)

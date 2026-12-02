@@ -224,7 +224,7 @@ tuning switches need a developer build (`build-dev.bat`); release builds ignore 
 | `XBE_PERF=1` | Timing lines in the log every second, and how long the game waited on the renderer. The timers themselves slow the game a little. |
 | `XBE_VANILLA_PARKED_CARS=1` | Use the original Crownwig-only parked cars, vehicle-pool budget and rotator. |
 | `XBE_VEHICLE_LOD` | Comma-separated vehicle-type vtables that follow Object detail; replaces the default vehicle-class list for testing. |
-| `TCNYC_ROAD_SHEEN` | Dry-road reflection floor (default `0.70`, up to `6.0`; `0` disables). |
+| `TCNYC_ROAD_SHEEN` | Dry-road reflection floor (default `0.28`, up to `6.0`; `0` disables). Values above the dry-road range select the wet reflection path. |
 | `TCNYC_SAMPLE=1` | A sampling profiler for the render thread; results go to `logs/samples.txt`. |
 | `TCNYC_SCENE_FP16=0` | The original 8-bit scene colour instead of FP16. |
 | `TCNYC_PIPELINE_CACHE=0` | Do not load or save the pipeline cache. |
