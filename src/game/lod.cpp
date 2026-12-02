@@ -1,4 +1,5 @@
 #include "game_addresses.h"
+#include "parked_cars.h"
 #include "core/dev_env.h"
 // Object detail: how far meshes keep each detail level.
 //
@@ -270,7 +271,7 @@ X86_FUNC(sub_0021CB40) {
 // as moving cars while remaining parked and sleeping ([veh+0xC4] == 0, [veh+0x19] == 1).
 X86_EXTERN_FUNC(__imp__sub_001D0AC0);
 X86_FUNC(sub_001D0AC0) {
-    const bool want_detail = ObjectDetailLevel() > 0;
+    const bool want_detail = ObjectDetailLevel() > 0 && !parked_cars::Vanilla();
     const bool prev_in = t_in_parked_ctor;
     const bool prev_cap = t_captured_parked_lod;
     const float prev_depth = t_saved_switch_depth;

@@ -3,6 +3,9 @@
 
 namespace parked_cars {
 
+// True when XBE_VANILLA_PARKED_CARS is set in a developer build.
+bool Vanilla();
+
 // Record a parked vehicle spawned through sub_0007DD80 so its traffic-pool
 // reference count can be excluded when moving traffic selects a model.
 void OnParkedSpawn(uint8_t *base, uint32_t vehicle);

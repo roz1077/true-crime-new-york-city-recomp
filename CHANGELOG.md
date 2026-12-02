@@ -1,11 +1,32 @@
 # Changelog
 
-## Unreleased
+## 0.9.2.6.2 - Beta 6.2 (2026-12-02)
 
+- **Curb-parked cars use the neighborhood's traffic models.** Parked cars were always the same Crownwig sedan. They
+  now pick among the civilian cars resident in the current neighborhood, with lower weights for Crownwigs, delivery
+  vans and utility pickups and no motorcycles, taxis, police/emergency vehicles, buses, limos or large trucks. The
+  vehicle pool can hold up to 8 rotating models while leaving three of its 16 slots free, and cars with SelectionID
+  body parts (such as the Blitzer's roof and rear deck) are built complete while parked and keep those parts when
+  you get in.
+- **Object detail now reaches parked cars.** High, Very high and Maximum keep parked cars at full detail as far as
+  moving traffic. Maximum is now a finite `6x` range instead of drawing every object at full detail at any distance,
+  which also fixes incomplete LOD 0 parked-car bodies at Maximum. `XBE_VANILLA_PARKED_CARS=1` restores the original
+  parked-car selection, pool budget and LOD behaviour in developer builds.
+- **Up to 128 custom songs in the Music Player.** The sixth **CUSTOM MUSIC** tab now holds 128 songs instead of 35.
+  Custom ratings are kept host-side, the car radio shuffle picks from both the original 93 songs and all custom
+  songs, and song titles and bands appear correctly in the player and the now-playing popup. Leftover custom song
+  slots from older saves are migrated and cleared so the radio only sees the current list.
+- **Optional HUD toggle for screenshots.** Bind **Toggle HUD (screenshots)** on the launcher's Controls tab or in
+  the F10 Controls page. It hides the gameplay HUD while leaving the pause, frontend and F10 menus visible; the
+  binding is saved as `toggle_hud`.
+- **Ultrawide radio text fix.** Sliding car-radio track and station popups and other free-floating top-band text no
+  longer split at the ultrawide left cutoff.
 - **Fixed wet-road and blurred planar reflections flickering by camera angle/position.** During the 2D reflection
   blur pass (`sub_0005E4C0`), re-binding the `256×256` reflection target re-attached the stale 3D reflection depth
   buffer without Z-testing disabled, causing reflected geometry depth to clip out the blurred reflection quad.
-  Depth re-attachment is now suspended during `sub_0005E4C0`, and `TCNYC_ROAD_SHEEN` accepts values up to `6.0`.
+  Depth re-attachment is now suspended during `sub_0005E4C0`. The default dry-road sheen is also stronger
+  (`0.28` to `0.70`), and `TCNYC_ROAD_SHEEN` accepts values up to `6.0`.
+- The fixes apply to the US disc and both European PAL discs.
 
 ## 0.9.2.6.1 - Beta 6.1 (2026-12-02)
 

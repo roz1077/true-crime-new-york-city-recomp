@@ -7,14 +7,14 @@
 </p>
 
 <p align="center">
-  <a href="../../releases/tag/v0.9.2-beta.6.1"><img alt="Beta 6.1 release" height="20" src="https://img.shields.io/badge/release-v0.9.2--beta.6.1-blue"></a>
+  <a href="../../releases/tag/v0.9.2-beta.6.2"><img alt="Beta 6.2 release" height="20" src="https://img.shields.io/badge/release-v0.9.2--beta.6.2-blue"></a>
   <img alt="Windows and Linux" height="20" src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-2ea44f">
   <a href="LICENSE"><img alt="MIT license" height="20" src="https://img.shields.io/badge/license-MIT-green"></a>
   <img alt="Beta" height="20" src="https://img.shields.io/badge/status-beta-orange">
 </p>
 
 <p align="center">
-  <a href="../../releases/tag/v0.9.2-beta.6.1"><strong>Download</strong></a> ·
+  <a href="../../releases/tag/v0.9.2-beta.6.2"><strong>Download</strong></a> ·
   <a href="README-LINUX.md">Linux / SteamOS guide</a> ·
   <a href="#building-from-source">Build from source</a> ·
   <a href="../../issues">Report an issue</a>
@@ -33,7 +33,7 @@ The port adds a modern graphics menu, widescreen support, controller and raw mou
 
 | | Windows | Linux / SteamOS |
 |---|---|---|
-| **Download** | [TrueCrimeNYC.zip](../../releases/tag/v0.9.2-beta.6) | [TrueCrimeNYC-linux-x86_64.tar.gz](../../releases/tag/v0.9.2-beta.6) |
+| **Download** | [TrueCrimeNYC.zip](../../releases/tag/v0.9.2-beta.6.2) | [TrueCrimeNYC-linux-x86_64.tar.gz](../../releases/tag/v0.9.2-beta.6.2) |
 | **Install** | Extract, then put your game files in `assets/` | Extract, then put your game files in `assets/` |
 | **Run** | `TrueCrimeNYC.exe` | `./TrueCrimeNYC` |
 | **Renderer** | Direct3D 12 (default) or Vulkan (`TCNYC_RENDERER=vulkan`) | Vulkan (leave Proton **off** in Steam) |
@@ -54,6 +54,7 @@ The port adds a modern graphics menu, widescreen support, controller and raw mou
 - **HDR output** — optional HDR on Windows (scRGB or HDR10) and Linux (HDR10 or extended sRGB), with paper white, peak brightness and highlight strength settings.
 - **Widescreen & ultrawide** — up to 32:9 for the 3D view with widened pedestrian visibility/spawning to the screen edges, optional **Ultrawide HUD at edges** (keeping menus, CompStat, subtitles, and cutscenes centered while moving the gameplay HUD, tutorial boxes, and dual-wield weapons to the corners), and an optional **Keep FMV aspect ratio** toggle.
 - **Controller and mouse** — Xbox, PlayStation and Switch controllers with hot-plug, rumble and matching button prompts, including Steam Deck glyphs and Xbox prompts for the ROG Ally and Legion Go under Steam Input. Raw mouse aim works in precision aim and snaps onto a lock-on target; keyboard prompts switch to pedal keys in vehicles and accurately show bound keys for crouch, precision aim, and tutorials.
+- **More varied streets** — curb-parked cars use each neighborhood's civilian traffic models instead of only the Crownwig sedan, and the Music Player holds up to 128 custom songs in its **CUSTOM MUSIC** tab.
 - **European PAL support (experimental)** — the US NTSC disc and both European PAL discs play from the same download; the launcher recognises your disc and starts the right version, with separate saves and settings for each region.
 - **Text and subtitles in French, Spanish or Italian** — with the European Fr/Es/It disc, pick the language in the launcher. Voices stay in English.
 - **Rebind everything** — keyboard, mouse and controller bindings from the launcher or the F10 menu, with button prompts that follow your choices.
@@ -69,7 +70,7 @@ The port adds a modern graphics menu, widescreen support, controller and raw mou
 - **Voice-volume 0 phone-call fix** — phone calls still start (silently) when voice volume is 0, so informant missions and precinct-cleanup messages are not lost.
 - **Human Cargo fix** — the button prompt to push the boss off the cargo container no longer has game-breaking timing, so the mission can be finished reliably.
 - **Keyboard driving** — full steering stays available while accelerating.
-- **Visual & shadow fixes** — PS2-style live car-body and dry-road reflections, host-side interior shadow wall occlusion (eliminating shadow bleed-through across partition walls on D3D12 and Vulkan), outdoor NPC wall back-projection fix, optional **Stabilize night shadows** toggle, full dojo mirror reflections, road marking/decal fixes, no ghost copy or dark band from glow along the frame's edges, building windows show their lit interiors as on the Xbox, and no white flashes in the intro cutscene.
+- **Visual & shadow fixes** — PS2-style live car-body and dry-road reflections with stable wet-road blur, host-side interior shadow wall occlusion (eliminating shadow bleed-through across partition walls on D3D12 and Vulkan), outdoor NPC wall back-projection fix, optional **Stabilize night shadows** toggle, full dojo mirror reflections, road marking/decal fixes, no ghost copy or dark band from glow along the frame's edges, building windows show their lit interiors as on the Xbox, and no white flashes in the intro cutscene.
 - **Quality of life** — 30/60 FPS limiter, saves written safely at shutdown, Unicode and long-path support, and controllers that can be unplugged and plugged back in at any time.
 
 ## Graphics menu
@@ -97,7 +98,7 @@ MSAA is off by default because it is the most demanding option; depth of field w
 | Upscaler | Bilinear or AMD FSR 1 below 100% render scale. FSR 3.1 on Windows and Linux, FSR 4.1 on Windows, and optional experimental DLSS use 50% (Performance), 58% (Balanced), 67% (Quality) and 100% (Native AA). Windows FSR uses the AMD SDK loader and upscaler DLLs. DLSS requires an NVIDIA RTX adapter and the platform's NVIDIA runtime; the Windows Vulkan renderer needs a build with NVIDIA's NGX SDK (`TCNYC_DLSS_VK_SDK`). |
 | Sharpening | Off to 100%: AMD FidelityFX RCAS sharpening of the 3D frame, at any render scale. The HUD is not sharpened. Off by default. |
 | Field of view | 80% to 150% of the game's view, gameplay camera only; aiming still zooms. |
-| Object detail | Original, High, Very high or Maximum: how far buildings, props and moving cars keep their detailed models. Parked cars keep the game's own detail level. Maximum is much slower. |
+| Object detail | Original, High (2x), Very high (4x) or Maximum (6x): how far buildings, props, moving cars and parked cars keep their detailed models. Maximum is the most demanding. |
 | Pedestrian detail | Original, High, Very high or Maximum: how far away low-detail stand-in pedestrians become full models, and (Very high and Maximum) how far away spawn points fill the street. Maximum also loads characters from their single full-detail files. |
 | Pedestrian limit | 15 (Original) to 75: how many full-detail pedestrians at once, and (20 and up) how many pedestrian types load at once, up to 9. Experimental above 30. |
 | Crowd density | Original, 1.5x, 2x or 3x (Experimental): how many pedestrians each spawn point keeps. 3x also raises the crowd budget from 250 to 350. |
@@ -143,7 +144,7 @@ The 3D scene renders in higher-precision (FP16) colour on D3D12 and Vulkan when 
   launcher's Music tab or set `music_folder` in `settings.toml`. A file named after a Music Player song (`6000` to `6092`, as `.mp3`, `.ogg`, `.flac`, `.wav` or `.wma`)
   plays in its place; songs you don't replace stay as they are. MP3, OGG, FLAC and WAV are decoded by the port;
   surround files play in stereo. Any other audio file in the folder is added to the
-  Music Player as a new song, already owned (up to 35). Name files `Band - Title.mp3` to show both.
+  Music Player as a new song, already owned (up to 128). Name files `Band - Title.mp3` to show both.
 - **Keys:** use, climb, reload and the optional heavy-attack key can be changed in `settings.toml` (see [Settings file](#settings-file)).
 
 </details>
@@ -166,6 +167,7 @@ The 3D scene renders in higher-precision (FP16) colour on D3D12 and Vulkan when 
 | Frisk / grapple / arrest | `V` |
 | Weapon / camera | Mouse wheel |
 | Pause / map | `Esc` |
+| Hide HUD (optional) | Unbound: set **Toggle HUD (screenshots)** on the launcher's Controls tab or in the F10 Controls page |
 
 **Vehicles:** `W` accelerates, `S` brakes/reverses and `A`/`D` steer when the active camera is in vehicle mode.
 

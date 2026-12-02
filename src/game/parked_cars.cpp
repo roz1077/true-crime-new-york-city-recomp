@@ -114,6 +114,8 @@ uint32_t NextRandom(uint32_t bound) {
 
 namespace parked_cars {
 
+bool Vanilla() { return VanillaParkedCars(); }
+
 void OnParkedSpawn(uint8_t *base, uint32_t vehicle) {
     if (!vehicle || !mem::IsCommitted(vehicle + kVehicleRefOffset + 3)) return;
     const uint32_t world = X86_MEM32(kWorld);
@@ -380,7 +382,7 @@ X86_FUNC(sub_00083610) {
 // sub_001D0020's SelectionID and tint passes apply to them normally.
 X86_EXTERN_FUNC(__imp__sub_0021E7D0);
 X86_FUNC(sub_0021E7D0) {
-    if (X86_MEM32(ctx.esp) == TC_ADDR(0x001D0316u)) {
+    if (!parked_cars::Vanilla() && X86_MEM32(ctx.esp) == TC_ADDR(0x001D0316u)) {
         const uint32_t flags = X86_MEM32(ctx.esp + 0xC);
         if (flags & 0x02u) X86_MEM32(ctx.esp + 0xC) = flags & ~0x02u;
     }

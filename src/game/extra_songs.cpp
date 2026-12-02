@@ -60,6 +60,7 @@ constexpr uint32_t kFirstTrack = 6000;
 constexpr uint32_t kOriginalLastTrack = 6092;
 constexpr uint32_t kSongSlots = 128;      // Music Player menu + save table capacity
 constexpr uint32_t kOriginalSongs = 93;   // 6000..6092
+constexpr uint32_t kLegacyMaxExtras = 35; // Beta 6.1 and older filled slots 93..127
 constexpr uint32_t kMaxExtras = kSongSlots;
 constexpr uint32_t kTextHashBase = 0xC0570000u;  // name 2i, band 2i+1
 constexpr uint32_t kCustomGenre = 5;  // a sixth Music Player tab after the game's five
@@ -287,6 +288,25 @@ bool HasEnabledCustomSong() {
     return false;
 }
 
+// Beta 6.1 put up to 35 extra songs in player+0x1058 slots 93..127. Keep the
+// ratings those saves recorded (the files are scanned in the same order), then
+// clear the slots: 6.2 keeps custom songs host-side, and stale "owned" entries
+// would otherwise make the car radio select an index the song manager no
+// longer has.
+void MigrateLegacyExtraSlots(uint32_t player) {
+    if (!player) return;
+    const uint32_t count = std::min<uint32_t>(g_added.load(std::memory_order_relaxed), kLegacyMaxExtras);
+    for (uint32_t i = 0; i < count; ++i) {
+        const uint32_t slot = player + 0x1058 + (kOriginalSongs + i) * 4;
+        const uint8_t rating = R8(slot);
+        if (R8(slot + 2) && rating >= 1 && rating <= 5) g_extra_ratings[i] = rating;
+    }
+    for (uint32_t i = kOriginalSongs; i < kSongSlots; ++i) {
+        const uint32_t slot = player + 0x1058 + i * 4;
+        if (kernel::R32(slot)) kernel::W32(slot, 0);
+    }
+}
+
 } // namespace
 
 fs::path MusicFolder() {
@@ -335,6 +355,7 @@ X86_EXTERN_FUNC(__imp__sub_000B8740);
 X86_FUNC(sub_000B8740) {
     game::g_on_custom_tab = false;
     game::g_saved_orig_valid = false;
+    game::MigrateLegacyExtraSlots(kernel::R32(game::kPlayerPointer));
     __imp__sub_000B8740(ctx, base);
 }
 
@@ -344,6 +365,7 @@ X86_FUNC(sub_000B8740) {
 X86_EXTERN_FUNC(__imp__sub_00079A60);
 X86_FUNC(sub_00079A60) {
     const uint32_t player = kernel::R32(game::kPlayerPointer);
+    game::MigrateLegacyExtraSlots(player);
     const uint32_t spare_slot = player ? player + 0x1058 + game::kOriginalSongs * 4 : 0;
     uint32_t saved_slot = 0;
     bool patched = false;
