@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Fixed wet-road and blurred planar reflections flickering by camera angle/position.** During the 2D reflection
+  blur pass (`sub_0005E4C0`), re-binding the `256×256` reflection target re-attached the stale 3D reflection depth
+  buffer without Z-testing disabled, causing reflected geometry depth to clip out the blurred reflection quad.
+  Depth re-attachment is now suspended during `sub_0005E4C0`, and `TCNYC_ROAD_SHEEN` accepts values up to `6.0`.
+
 ## 0.9.2.6.1 - Beta 6.1 (2026-12-02)
 
 ### New in Beta 6.1

@@ -208,6 +208,7 @@ struct Menu {
 struct ControlsPage {
     input::KeyBinding keys[input::kKeyBindingCount];
     input::PadBinding pad[input::kPadBindingCount];
+    uint32_t hud_toggle_key = 0;
     int selected = 0;
     int capture = -1;          // the row waiting for a key or button
     bool pad_released = false; // a controller capture waits for every button to be let go first
@@ -215,8 +216,10 @@ struct ControlsPage {
 } g_controls;
 
 constexpr int kKeyRows = input::kKeyBindingCount - 1;  // Start stays on Escape
+constexpr int kHudToggleRow = kKeyRows;
+constexpr int kPadFirstRow = kKeyRows + 1;
 constexpr int kPadRows = input::kPadBindingCount;
-constexpr int kControlRows = kKeyRows + kPadRows + 3;  // + Reset keyboard, Reset controller, Back
+constexpr int kControlRows = kPadFirstRow + kPadRows + 3;  // + Reset keyboard, Reset controller, Back
 constexpr const char *kKeyActions[kKeyRows] = {
     "Move forward", "Move back", "Move left", "Move right",
     "Light attack", "Grapple / human shield", "Heavy attack", "Jump / climb",
@@ -232,6 +235,7 @@ constexpr const char *kPadActions[kPadRows] = {
 void OpenControls() {
     input::KeyBindings(g_controls.keys);
     input::PadBindings(g_controls.pad);
+    g_controls.hud_toggle_key = input::HudToggleKey();
     g_controls.selected = 0;
     g_controls.capture = -1;
     g_menu.controls = true;
@@ -239,11 +243,25 @@ void OpenControls() {
 
 void CommitControls() {
     input::SetBindings(g_controls.keys, g_controls.pad);
+    input::SetHudToggleKey(g_controls.hud_toggle_key);
     g_menu.dirty = true;  // saved with the other settings when the menu closes
 }
 
 // ImGui's keys as SDL keycodes (input::KeyBinding), for the ones a binding can use
 uint32_t KeycodeOf(ImGuiKey key) { return common::keys::SdlKeycode(int(key)); }
+
+bool BindingPressed(uint32_t key) {
+    if (!key) return false;
+    if (key & input::kMouseKey) {
+        const int b = int(key & 0xFF);
+        if (b < 0 || b >= 5) return false;
+        const int imgui_btn = b == 1 ? 2 : b == 2 ? 1 : b;  // ImGui: 1 right, 2 middle
+        return ImGui::IsMouseClicked(imgui_btn);
+    }
+    for (int k = ImGuiKey_NamedKey_BEGIN; k < ImGuiKey_NamedKey_END; ++k)
+        if (KeycodeOf(ImGuiKey(k)) == key) return ImGui::IsKeyPressed(ImGuiKey(k), false);
+    return false;
+}
 
 // a capture in progress: true while it owns the input
 bool CaptureControls() {
@@ -254,10 +272,13 @@ bool CaptureControls() {
         c.capture = -1;
         return true;
     }
-    if (c.capture < kKeyRows) {
+    if (c.capture < kPadFirstRow) {
         uint32_t key = 0;
         if (ImGui::IsKeyPressed(ImGuiKey_Delete, false)) {
-            std::fill(std::begin(c.keys[c.capture].keys), std::end(c.keys[c.capture].keys), 0u);
+            if (c.capture == kHudToggleRow)
+                c.hud_toggle_key = 0;
+            else
+                std::fill(std::begin(c.keys[c.capture].keys), std::end(c.keys[c.capture].keys), 0u);
             c.capture = -1;
             CommitControls();
             return true;
@@ -267,12 +288,17 @@ bool CaptureControls() {
         for (int b = 0; b < 5 && !key; ++b)
             if (ImGui::IsMouseClicked(b)) key = input::MouseKey(b == 1 ? 2 : b == 2 ? 1 : b);  // ImGui: 1 right, 2 middle
         if (!input::CanBindKey(key)) return true;
-        // the new key becomes the main one (the one the prompts show); the others stay
-        auto &slots = c.keys[c.capture].keys;
-        const auto end = std::remove(std::begin(slots), std::end(slots), key);
-        std::fill(end, std::end(slots), 0u);
-        std::move_backward(std::begin(slots), std::end(slots) - 1, std::end(slots));
-        slots[0] = key;
+        if (c.capture == kHudToggleRow) {
+            if (key == common::keys::SdlKeycode(common::keys::kImGuiKey_F10)) return true;
+            c.hud_toggle_key = key;
+        } else {
+            // the new key becomes the main one (the one the prompts show); the others stay
+            auto &slots = c.keys[c.capture].keys;
+            const auto end = std::remove(std::begin(slots), std::end(slots), key);
+            std::fill(end, std::end(slots), 0u);
+            std::move_backward(std::begin(slots), std::end(slots) - 1, std::end(slots));
+            slots[0] = key;
+        }
     } else {
         const int source = input::HeldPadSource();
         if (!c.pad_released) {
@@ -280,7 +306,7 @@ bool CaptureControls() {
             return true;
         }
         if (source < 0) return true;
-        auto &target = c.pad[c.capture - kKeyRows];
+        auto &target = c.pad[c.capture - kPadFirstRow];
         // a swap: the input that had this button takes the old one, so nothing is left unbound
         for (auto &binding : c.pad)
             if (binding.source == source) binding.source = target.source;
@@ -293,15 +319,16 @@ bool CaptureControls() {
 
 void ActivateControl(int row) {
     auto &c = g_controls;
-    if (row < kKeyRows + kPadRows) {
-        if (row == kKeyRows + int(input::PadInput::Start)) return;  // Pause stays on Start
+    if (row < kPadFirstRow + kPadRows) {
+        if (row == kPadFirstRow + int(input::PadInput::Start)) return;  // Pause stays on Start
         c.capture = row;
         c.pad_released = false;
         c.first_frame = ImGui::GetFrameCount();
-    } else if (row == kKeyRows + kPadRows) {
+    } else if (row == kPadFirstRow + kPadRows) {
         input::DefaultKeys(c.keys);
+        c.hud_toggle_key = 0;
         CommitControls();
-    } else if (row == kKeyRows + kPadRows + 1) {
+    } else if (row == kPadFirstRow + kPadRows + 1) {
         input::DefaultPadBindings(c.pad);
         CommitControls();
     } else {
@@ -320,8 +347,13 @@ std::string ControlValue(int row) {
         }
         return value.empty() ? "-" : value;
     }
-    if (row < kKeyRows + kPadRows) {
-        input::PadSourceDisplayName(g_controls.pad[row - kKeyRows].source, name);
+    if (row == kHudToggleRow) {
+        if (!g_controls.hud_toggle_key) return "-";
+        input::KeyDisplayName(g_controls.hud_toggle_key, name);
+        return name[0] ? std::string(name) : "-";
+    }
+    if (row < kPadFirstRow + kPadRows) {
+        input::PadSourceDisplayName(g_controls.pad[row - kPadFirstRow].source, name);
         return name;
     }
     return "";
@@ -781,10 +813,9 @@ const char *Help(Row row) {
         return "Experimental. How many full-detail pedestrians the game may keep at once. 15 is the game's "
                "own; more lets Pedestrian detail upgrade more of a crowd but may stutter or fail in busy streets.";
     case Row::ObjectDetail:
-        return "How far buildings and props keep their detailed models before switching to "
-               "simpler ones. Original is the game's own; higher levels look better at a distance but cost "
-               "performance. Maximum draws every object at full detail at any distance and is much slower "
-               "in busy streets. Moving cars follow it too; parked cars keep the game's own detail, and distant pedestrians "
+        return "How far buildings, props, and cars keep their detailed models before switching to "
+               "simpler ones. Original is the game's own; High (2x), Very high (4x), and Maximum (6x) "
+               "push detail transitions farther out at a moderate performance cost. Distant pedestrians "
                "follow Pedestrian detail.";
     case Row::Anisotropic:
         return "Keeps textures sharp at glancing angles, such as roads into the distance. Game default uses "
@@ -1522,20 +1553,21 @@ void DrawControls(float scale) {
     const float value_x = ImGui::GetWindowContentRegionMax().x - 260.0f * scale;
     for (int row = 0; row < kControlRows; ++row) {
         if (row == 0) ImGui::SeparatorText("KEYBOARD AND MOUSE");
-        if (row == kKeyRows) ImGui::SeparatorText("CONTROLLER");
-        if (row == kKeyRows + kPadRows) ImGui::Separator();
-        const char *label = row < kKeyRows             ? kKeyActions[row]
-                            : row < kKeyRows + kPadRows ? kPadActions[row - kKeyRows]
-                            : row == kKeyRows + kPadRows ? "Reset keyboard"
-                            : row == kKeyRows + kPadRows + 1 ? "Reset controller"
-                                                             : "Back";
+        if (row == kPadFirstRow) ImGui::SeparatorText("CONTROLLER");
+        if (row == kPadFirstRow + kPadRows) ImGui::Separator();
+        const char *label = row < kKeyRows                    ? kKeyActions[row]
+                            : row == kHudToggleRow            ? "Toggle HUD (screenshots)"
+                            : row < kPadFirstRow + kPadRows   ? kPadActions[row - kPadFirstRow]
+                            : row == kPadFirstRow + kPadRows  ? "Reset keyboard"
+                            : row == kPadFirstRow + kPadRows + 1 ? "Reset controller"
+                                                                 : "Back";
         ImGui::PushID(row);
         if (ImGui::Selectable(label, c.selected == row, ImGuiSelectableFlags_AllowOverlap) && c.capture < 0) {
             c.selected = row;
             ActivateControl(row);
         }
         if (c.selected == row && !ImGui::IsItemVisible()) ImGui::SetScrollHereY(0.5f);
-        const std::string value = c.capture == row ? (row < kKeyRows ? "Press a key..." : "Press a button...")
+        const std::string value = c.capture == row ? (row < kPadFirstRow ? "Press a key..." : "Press a button...")
                                                    : ControlValue(row);
         if (!value.empty()) {
             ImGui::SameLine(value_x);
@@ -1618,10 +1650,13 @@ void DrawGraphicsMenu(double fps) {
             OpenMenu();
     } else if (g_menu.open) {
         HandleNavigation();
+    } else if (const uint32_t hud_key = input::HudToggleKey(); hud_key && BindingPressed(hud_key)) {
+        input::ToggleHudHidden();
+        LOGR("hud: %s", input::HudHidden() ? "hidden" : "visible");
     }
     if (g_menu.open)
         DrawMenu(fps);
-    else if (ShowFps())
+    else if (ShowFps() && !input::HudHidden())
         DrawFpsCounter(fps);
 }
 

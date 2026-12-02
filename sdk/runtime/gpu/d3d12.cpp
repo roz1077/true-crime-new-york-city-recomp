@@ -4093,11 +4093,10 @@ float D3D12Backend::UiSqueeze(const State& s, const Assembled& a, const DrawText
             }
             const bool in_hint = hint_frame_ == frame_ && lo >= hint_x0_ - 4.0f && hi <= hint_x1_ + 4.0f &&
                                  y_lo >= hint_y0_ - 4.0f && y_hi <= hint_y1_ + 4.0f;
-            // Keep top-center text (car radio station/track names, banners) from splitting at the left cutoff.
-            const bool top_center_glyph =
-                !in_hint && top_band && (hi - lo) < 32.0f && (y_hi - y_lo) < 42.0f && lo >= float(guest_w_) * 0.18f;
+            // Keep free-floating top-band text (sliding car radio track popups, banners) from splitting at the left cutoff.
+            const bool top_text_glyph = !in_hint && top_band && (hi - lo) < 36.0f && (y_hi - y_lo) < 44.0f;
             if (!bottom_glyph) {
-                if (in_hint || (!top_center_glyph && top_band && hi <= float(guest_w_) * 0.26f) ||
+                if (in_hint || (!top_text_glyph && top_band && hi <= float(guest_w_) * 0.26f) ||
                     (bot_band && hi <= float(guest_w_) * 0.42f))
                     *shift_x = -(1.0f - squeeze);
                 else if ((y_hi <= float(guest_h_) * 0.45f && lo >= float(guest_w_) * 0.72f) ||

@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "core/input.h"
 #include "core/log.h"
 #include "gpu/texture.h"
 #include "kernel/kernel.h"
@@ -169,6 +170,34 @@ X86_FUNC(sub_00258EB0) {
         if (mem::IsCommitted(px) && mem::IsCommitted(px + kSlotBytes - 1u))
             std::memset(base + px, 0, kSlotBytes);
     }
+}
+
+// 0x2574A0: CMenu render pass. Walks the active menu list at 0x346B78 and
+// dispatches message 6 (render) to each menu's layers. When the user toggles
+// the HUD off for screenshots, temporarily hide kHudMenu (0x363D50) for this
+// pass while keeping pause, frontend, and F10 menus visible.
+X86_EXTERN_FUNC(__imp__sub_002574A0);
+X86_FUNC(sub_002574A0) {
+    if (!input::HudHidden()) {
+        __imp__sub_002574A0(ctx, base);
+        return;
+    }
+    constexpr uint32_t kMenuRenderList = TCNYC_PAL_EU ? 0x00347334u : TCNYC_PAL ? 0x00347434u : 0x00346B78u;
+    constexpr uint32_t kHudMenu = TC_ADDR(0x363D50);
+    uint32_t hidden_node = 0;
+    uint32_t node = X86_MEM32(kMenuRenderList);
+    for (int guard = 0; node && guard < 64 && mem::IsCommitted(node) && mem::IsCommitted(node + 11u); ++guard) {
+        const uint32_t next = X86_MEM32(node);
+        if (!next) break;
+        if (X86_MEM32(node + 8u) == kHudMenu) {
+            X86_MEM32(node + 8u) = 0;
+            hidden_node = node;
+            break;
+        }
+        node = next;
+    }
+    __imp__sub_002574A0(ctx, base);
+    if (hidden_node) X86_MEM32(hidden_node + 8u) = kHudMenu;
 }
 
 namespace {

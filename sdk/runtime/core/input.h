@@ -51,6 +51,12 @@ bool PadRemapped();
 // MoveUp gives the movement keys (e.g. "WASD")
 void PromptLabel(PadInput target, bool driving, char (&out)[8]);
 bool CanBindKey(uint32_t key);
+// optional host hotkey (SDL keycode or MouseKey, 0 = unbound) that hides the
+// gameplay HUD for screenshots while leaving pause/F10 menus visible
+uint32_t HudToggleKey();
+void SetHudToggleKey(uint32_t key);
+bool HudHidden();
+void ToggleHudHidden();
 void LoadBindings(const void* toml_table);
 void SaveBindings(void* toml_table);
 void PadBindings(PadBinding (&out)[kPadBindingCount]);

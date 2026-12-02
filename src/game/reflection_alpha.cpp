@@ -107,6 +107,19 @@ X86_FUNC(sub_00244080) {
     }
 }
 
+X86_EXTERN_FUNC(__imp__sub_0005E4C0);
+X86_FUNC(sub_0005E4C0) {
+    // The 2D reflection blur pass (0x5E4C0) blits the downscaled 96x96 image
+    // back into the 256x256 reflection target via 0x244080 without disabling
+    // Z-testing, relying on 0x244080 to detach the depth buffer. Suspend depth
+    // re-attachment here so the 2D blur quad is never clipped by the 3D scene's
+    // stale reflection depth buffer.
+    const uint32_t saved_nesting = g_refl_nesting;
+    g_refl_nesting = 0;
+    __imp__sub_0005E4C0(ctx, base);
+    g_refl_nesting = saved_nesting;
+}
+
 X86_EXTERN_FUNC(__imp__sub_000606F0);
 X86_FUNC(sub_000606F0) {
     const uint32_t receiver = ctx.ecx;

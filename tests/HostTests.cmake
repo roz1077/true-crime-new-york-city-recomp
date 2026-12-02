@@ -25,7 +25,8 @@ if(BUILD_TESTING)
     add_test(NAME guest_format COMMAND tcnyc_guest_format_test)
 
     add_executable(tcnyc_traffic_models_test "${TCNYC_REPO}/tests/traffic_models.cpp"
-        "${TCNYC_REPO}/src/game/traffic_trace.cpp")
+        "${TCNYC_REPO}/src/game/traffic_trace.cpp"
+        "${TCNYC_REPO}/src/game/parked_cars.cpp")
     add_test(NAME traffic_models COMMAND tcnyc_traffic_models_test)
 
     add_executable(tcnyc_scene_nodes_test "${TCNYC_REPO}/tests/scene_nodes.cpp"

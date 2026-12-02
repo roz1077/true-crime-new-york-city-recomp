@@ -106,7 +106,7 @@ inline constexpr uint32_t kGameFrameLimit = 60;
 inline constexpr uint32_t kFovPercents[] = {80, 90, 100, 110, 120, 130, 140, 150};
 inline constexpr uint32_t kMinFovPercent = 50, kMaxFovPercent = 200;
 // Object detail (app::Settings::object_detail): how far meshes keep each detail level. 0 is the game's own,
-// then 2x, 4x and always the highest detail.
+// then 2x, 4x and 6x.
 inline constexpr uint32_t kObjectDetails[] = {0, 1, 2, 3};
 inline const char *ObjectDetailName(uint32_t level) {
     static const char *const names[] = {"Original", "High", "Very high", "Maximum"};

@@ -2,19 +2,19 @@
 #include "core/dev_env.h"
 // Extra Music Player songs from the custom music folder.
 //
-// The song manager (0x3735FC) keeps {tag root, SongsArray node, song count} and
-// every per-song read goes through the array node: child i (0x218CB0), then a
-// field by name hash (0x218A90). After the manager initialises (0xB89F0) its
-// array is swapped for a copy with one more child per extra song. Each new
-// child is a copy of the first song's node with its name, band, file number,
-// price and initiallyAvailable replaced. The names are hashes the text lookup
-// (0x260710) answers with the file's name. The player's song table has 128
-// slots (player+0x1058, 4 bytes each); extra songs are marked owned in it
-// before the Music Player builds its list (0xB8740), which covers old saves.
-//
-// Tag nodes: u16 count, u16, then 16-byte entries {type hash, name hash,
-// u8 flags, u8, u16 count, value}. Flags bit 1 makes the value an offset from
-// the entry to a child node.
+// The player's save structure (player+0x1058) has 128 4-byte song slots and the
+// original game uses 93 of them (6000..6092), which used to cap extra songs at
+// 35. To support up to 128 custom songs without changing the save format:
+//   - The song manager (0x3735FC) and player+0x1058 keep only the 93 original
+//     songs, untouched.
+//   - Custom song ratings live host-side (defaulting to 3 stars).
+//   - Switching onto the sixth Music Player tab ("CUSTOM MUSIC", genre 5)
+//     snapshots the menu's 128-entry song buffer (menu+0x248), fills it with up
+//     to 128 custom songs (tracks 6093..6220), and restores the original entries
+//     when leaving the tab or closing the Music Player.
+//   - Song/band title getters (0xB0020/0xB0060), track-number lookup (0xB00A0),
+//     text lookup (0x260710), and car radio shuffle (0x79A60 -> 0xB00A0) all
+//     serve both the 93 original songs and all custom songs seamlessly.
 
 #include "custom_music_decoder.h"
 
@@ -25,12 +25,14 @@
 #include "app/app.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cctype>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <mutex>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -41,17 +43,36 @@ namespace {
 
 constexpr uint32_t kSongManager = TCNYC_PAL_EU ? 0x00373DCCu : TCNYC_PAL ? 0x373ECCu : 0x3735FCu;
 constexpr uint32_t kPlayerPointer = TCNYC_PAL_EU ? 0x003615BCu : TCNYC_PAL ? 0x3616BCu : 0x360E00u;
+constexpr uint32_t kRatingWeights = TCNYC_PAL_EU ? 0x00371F40u : TCNYC_PAL ? 0x00372040u : 0x00371770u;
+
+constexpr uint32_t kTabFilterOpenReturn = TC_ADDR(0x000C15AEu);
+constexpr uint32_t kRadioPickReturn = TCNYC_PAL_EU ? 0x00079795u : TCNYC_PAL ? 0x00079795u : 0x00079675u;
+constexpr uint32_t kMenuSongNameReturn = TCNYC_PAL_EU ? 0x000B888Fu : TCNYC_PAL ? 0x000B89BFu : 0x000B849Fu;
+constexpr uint32_t kMenuBandNameReturn = TCNYC_PAL_EU ? 0x000B88DAu : TCNYC_PAL ? 0x000B8A0Au : 0x000B84EAu;
+constexpr uint32_t kNowPlayingFind1 = TCNYC_PAL_EU ? 0x000BD540u : TCNYC_PAL ? 0x000BD670u : 0x000BD190u;
+constexpr uint32_t kNowPlayingBand = TCNYC_PAL_EU ? 0x000BD565u : TCNYC_PAL ? 0x000BD695u : 0x000BD1B5u;
+constexpr uint32_t kNowPlayingFind2 = TCNYC_PAL_EU ? 0x000BD5B0u : TCNYC_PAL ? 0x000BD6E0u : 0x000BD200u;
+constexpr uint32_t kNowPlayingSong = TCNYC_PAL_EU ? 0x000BD5D5u : TCNYC_PAL ? 0x000BD705u : 0x000BD225u;
+constexpr uint32_t kMenuCloseRatingReturn = TCNYC_PAL_EU ? 0x000C1B1Fu : TCNYC_PAL ? 0x000C1C4Fu : 0x000C1753u;
+constexpr uint32_t kMenuCloseOwnedReturn = TCNYC_PAL_EU ? 0x000C1B2Bu : TCNYC_PAL ? 0x000C1C5Bu : 0x000C175Fu;
+
 constexpr uint32_t kFirstTrack = 6000;
 constexpr uint32_t kOriginalLastTrack = 6092;
-constexpr uint32_t kSongSlots = 128;      // the player's song table
+constexpr uint32_t kSongSlots = 128;      // Music Player menu + save table capacity
 constexpr uint32_t kOriginalSongs = 93;   // 6000..6092
-constexpr uint32_t kMaxExtras = kSongSlots - kOriginalSongs;
+constexpr uint32_t kMaxExtras = kSongSlots;
 constexpr uint32_t kTextHashBase = 0xC0570000u;  // name 2i, band 2i+1
-constexpr uint32_t kNodeHashBase = 0xC0580000u;
-
-constexpr uint32_t kSongName = 0xFCBABE45, kBandName = 0x5B348E7D, kFileNumber = 0xB18746C9,
-                   kInitiallyAvailable = 0x6F5B46E0, kPrice = 0xCAC822D9, kGenre = 0x835033F8;
 constexpr uint32_t kCustomGenre = 5;  // a sixth Music Player tab after the game's five
+constexpr uint32_t kMenuEntriesOffset = 0x248;
+
+struct MenuSongEntry {
+    uint32_t file_number;
+    int32_t rating;
+    int32_t genre;
+    int32_t price;
+    uint32_t owned;
+};
+static_assert(sizeof(MenuSongEntry) == 0x14, "Music Player song entry size mismatch");
 
 uint8_t R8(uint32_t va) { return *static_cast<uint8_t*>(kernel::HostPtr(va)); }
 void W8(uint32_t va, uint8_t v) { *static_cast<uint8_t*>(kernel::HostPtr(va)) = v; }
@@ -134,13 +155,20 @@ std::vector<Extra>& Extras() {
 }
 
 std::mutex g_text_lock;
-std::atomic<uint32_t> g_added{0};  // extra songs actually added to the manager; read by the streamer thread
+std::atomic<uint32_t> g_added{0};  // extra songs available; read by the streamer thread
 
-// The extended list, built once per source array: the manager initialises again on every game load and
-// reuses the same tag data, so later inits re-point it at this copy instead of allocating another.
-struct BuiltList {
-    uint32_t source = 0, copy = 0, total = 0, added = 0;
-} g_list;
+std::array<uint8_t, kMaxExtras> InitRatings() {
+    std::array<uint8_t, kMaxExtras> r{};
+    r.fill(3);
+    return r;
+}
+std::array<uint8_t, kMaxExtras> g_extra_ratings = InitRatings();
+
+uint32_t g_last_tab_menu = 0, g_last_tab = 0;
+bool g_on_custom_tab = false;
+bool g_saved_orig_valid = false;
+uint32_t g_saved_orig_menu = 0;
+std::array<MenuSongEntry, kSongSlots> g_saved_orig_entries{};
 
 uint32_t GuestString(const std::string& s) {
     const uint32_t va = mem::AllocSystem(uint32_t(s.size() + 1));
@@ -148,101 +176,115 @@ uint32_t GuestString(const std::string& s) {
     return va;
 }
 
-uint32_t NodeSize(uint32_t node) { return 4 + uint32_t(kernel::R16(node)) * 16; }
-
-// Copies entry src to dst, keeping a child offset pointing at the same node.
-void CopyEntry(uint32_t dst, uint32_t src) {
-    std::memcpy(kernel::HostPtr(dst), kernel::HostPtr(src), 16);
-    if (R8(src + 8) & 2) kernel::W32(dst + 12, src + kernel::R32(src + 12) - dst);
+void SyncCustomRatingsFromMenu(uint32_t menu) {
+    const uint32_t count = g_added.load(std::memory_order_relaxed);
+    const auto* entries = static_cast<const MenuSongEntry*>(kernel::HostPtr(menu + kMenuEntriesOffset));
+    for (uint32_t i = 0; i < count; ++i) {
+        const int32_t rating = entries[i].rating;
+        if (rating >= 0 && rating <= 5) g_extra_ratings[i] = uint8_t(rating);
+    }
 }
 
-uint32_t BuildSong(uint32_t templ, uint32_t index, uint32_t track) {
-    const uint32_t size = NodeSize(templ);
-    const uint32_t node = mem::AllocSystem(size);
-    if (!node) return 0;
-    std::memcpy(kernel::HostPtr(node), kernel::HostPtr(templ), 4);
-    for (uint32_t e = 4; e < size; e += 16) {
-        CopyEntry(node + e, templ + e);
-        if (R8(node + e + 8) & 1) continue;  // an array, not a single value
-        switch (kernel::R32(node + e + 4)) {
-            case kSongName: kernel::W32(node + e + 12, kTextHashBase + index * 2); break;
-            case kBandName: kernel::W32(node + e + 12, kTextHashBase + index * 2 + 1); break;
-            case kFileNumber: kernel::W32(node + e + 12, track); break;
-            case kInitiallyAvailable: kernel::W32(node + e + 12, 1); break;
-            case kPrice: kernel::W32(node + e + 12, 0); break;
-            case kGenre: kernel::W32(node + e + 12, kCustomGenre); break;
+void EnterCustomTab(uint32_t menu) {
+    auto* entries = static_cast<MenuSongEntry*>(kernel::HostPtr(menu + kMenuEntriesOffset));
+    std::memcpy(g_saved_orig_entries.data(), entries, sizeof(g_saved_orig_entries));
+    g_saved_orig_menu = menu;
+    g_saved_orig_valid = true;
+
+    const uint32_t count = g_added.load(std::memory_order_relaxed);
+    for (uint32_t i = 0; i < kSongSlots; ++i) {
+        if (i < count) {
+            entries[i] = {kOriginalLastTrack + 1 + i, int32_t(g_extra_ratings[i]), int32_t(kCustomGenre), 0, 1};
+        } else {
+            entries[i] = {0xFFFFFFFFu, -1, -1, -1, 0};
         }
     }
-    return node;
 }
 
-void AddExtras(uint32_t manager) {
-    const std::vector<Extra>& extras = Extras();
-    const uint32_t array = kernel::R32(manager + 4);
-    const uint32_t count = kernel::R32(manager + 8);
-    if (array == g_list.copy) {  // already extended
-        g_added = g_list.added;
-        return;
+void LeaveCustomTab(uint32_t menu, bool sync_ratings) {
+    if (sync_ratings) SyncCustomRatingsFromMenu(menu);
+    if (g_saved_orig_valid && menu == g_saved_orig_menu) {
+        std::memcpy(kernel::HostPtr(menu + kMenuEntriesOffset), g_saved_orig_entries.data(),
+                    sizeof(g_saved_orig_entries));
     }
-    // A later init that does not extend the list must not leave the previous
-    // load's count behind: MarkOwned would mark original songs as owned.
-    g_added = 0;
-    if (extras.empty() || !array || !count) return;
-    if (array == g_list.source && g_list.copy) {
-        kernel::W32(manager + 4, g_list.copy);
-        kernel::W32(manager + 8, g_list.total);
-        g_added = g_list.added;
-        return;
-    }
-    if (count != kernel::R16(array) || count >= kSongSlots) return;
-    if (count != kOriginalSongs) LOGW("radio: song list has %u songs, expected %u", count, kOriginalSongs);
-    const uint32_t first = array + 4;
-    if (!(R8(first + 8) & 2)) return;
-    const uint32_t templ = first + kernel::R32(first + 12);
-
-    const uint32_t added = std::min<uint32_t>(uint32_t(extras.size()), kSongSlots - count);
-    const uint32_t total = count + added;
-    const uint32_t copy = mem::AllocSystem(4 + total * 16);
-    if (!copy) return;
-    std::memcpy(kernel::HostPtr(copy), kernel::HostPtr(array), 4);
-    kernel::W16(copy, uint16_t(total));
-    for (uint32_t i = 0; i < count; ++i) CopyEntry(copy + 4 + i * 16, array + 4 + i * 16);
-    std::vector<uint32_t> songs;
-    for (uint32_t i = 0; i < added; ++i) {
-        const uint32_t entry = copy + 4 + (count + i) * 16;
-        const uint32_t song = BuildSong(templ, i, kOriginalLastTrack + 1 + i);
-        if (!song) {
-            for (const uint32_t built : songs) mem::FreeSystem(built);
-            mem::FreeSystem(copy);
-            LOGW("radio: out of memory building the extra song list");
-            return;
-        }
-        songs.push_back(song);
-        std::memcpy(kernel::HostPtr(entry), kernel::HostPtr(first), 16);
-        kernel::W32(entry + 4, kNodeHashBase + i);
-        kernel::W32(entry + 12, song - entry);
-    }
-    if (g_list.copy) LOGW("radio: song list source moved; building it again");
-    g_list = {array, copy, total, added};
-    kernel::W32(manager + 4, copy);
-    kernel::W32(manager + 8, total);
-    g_added = added;
-    LOGR("radio: Music Player list extended to %u songs", total);
+    g_saved_orig_valid = false;
+    g_on_custom_tab = false;
 }
 
-// Extra songs start owned, whatever an older save recorded for their slots.
-void MarkOwned() {
+std::mt19937& RadioRng() {
+    static std::mt19937 rng(std::random_device{}());
+    return rng;
+}
+
+// Picks a song across the 93 original songs (in player+0x1058) and all custom
+// songs using the game's two-pass rating-weighted shuffle.
+// Returns {is_custom, index} or {false, UINT32_MAX} if nothing is enabled.
+std::pair<bool, uint32_t> PickRadioSong() {
     const uint32_t player = kernel::R32(kPlayerPointer);
-    const uint32_t count = kernel::R32(kSongManager + 8);
-    if (!player || !g_added || count > kSongSlots || count < g_added) return;
-    for (uint32_t i = count - g_added; i < count; ++i) {
-        const uint32_t slot = player + 0x1058 + i * 4;
-        if (R8(slot + 2)) continue;
-        W8(slot, 3);
-        W8(slot + 1, 3);
-        W8(slot + 2, 1);
-        W8(slot + 3, 0xFF);
+    const uint32_t orig_count = std::min<uint32_t>(kernel::R32(kSongManager + 8), kSongSlots);
+    const uint32_t extra_count = g_added.load(std::memory_order_relaxed);
+
+    struct Candidate {
+        bool custom;
+        uint32_t index;
+    };
+    std::vector<Candidate> candidates;
+    candidates.reserve(orig_count + extra_count);
+
+    auto& rng = RadioRng();
+    std::uniform_int_distribution<int32_t> dist100(0, 99);
+
+    auto rating_weight = [](uint8_t rating) -> int32_t {
+        if (rating < 1 || rating > 5) return 0;
+        return int32_t(kernel::R32(kRatingWeights + uint32_t(rating - 1) * 4));
+    };
+
+    for (int pass = 0; pass < 2; ++pass) {
+        const bool weighted = (pass == 0);
+        candidates.clear();
+        if (player) {
+            for (uint32_t i = 0; i < orig_count; ++i) {
+                const uint32_t slot = player + 0x1058 + i * 4;
+                const uint8_t owned = R8(slot + 2);
+                const uint8_t rating = R8(slot);
+                if (!owned) continue;
+                if (weighted) {
+                    if (!rating) continue;
+                    if (dist100(rng) > rating_weight(rating)) continue;
+                }
+                candidates.push_back({false, i});
+            }
+        }
+        for (uint32_t i = 0; i < extra_count; ++i) {
+            const uint8_t rating = g_extra_ratings[i];
+            if (weighted) {
+                if (!rating) continue;
+                if (dist100(rng) > rating_weight(rating)) continue;
+            }
+            candidates.push_back({true, i});
+        }
+        if (!candidates.empty()) break;
     }
+    if (candidates.empty()) return {false, UINT32_MAX};
+    std::uniform_int_distribution<size_t> pick(0, candidates.size() - 1);
+    const Candidate chosen = candidates[pick(rng)];
+    return {chosen.custom, chosen.index};
+}
+
+bool HasEnabledOriginalSong(uint32_t player) {
+    const uint32_t orig_count = std::min<uint32_t>(kernel::R32(kSongManager + 8), kSongSlots);
+    for (uint32_t i = 0; i < orig_count; ++i) {
+        const uint32_t slot = player + 0x1058 + i * 4;
+        if (R8(slot + 2) && R8(slot)) return true;
+    }
+    return false;
+}
+
+bool HasEnabledCustomSong() {
+    const uint32_t count = g_added.load(std::memory_order_relaxed);
+    for (uint32_t i = 0; i < count; ++i)
+        if (g_extra_ratings[i] > 0) return true;
+    return false;
 }
 
 } // namespace
@@ -270,7 +312,7 @@ fs::path MusicFolder() {
     return folder;
 }
 
-// Only songs that made it into the game's list are valid tracks.
+// Only songs that made it into the custom list are valid tracks.
 fs::path ExtraSongPath(uint32_t track) {
     if (track <= kOriginalLastTrack || track - kOriginalLastTrack - 1 >= g_added.load()) return {};
     return Extras()[track - kOriginalLastTrack - 1].path;
@@ -283,44 +325,51 @@ uint32_t LastMusicTrack() { return kOriginalLastTrack + g_added.load(); }
 // song manager init (this, tag root)
 X86_EXTERN_FUNC(__imp__sub_000B89F0);
 X86_FUNC(sub_000B89F0) {
-    const uint32_t manager = ctx.ecx;
     __imp__sub_000B89F0(ctx, base);
-    game::AddExtras(manager);
+    const uint32_t count = uint32_t(std::min<size_t>(game::Extras().size(), game::kMaxExtras));
+    game::g_added.store(count, std::memory_order_release);
 }
 
-// Music Player list build: reads the owned flags
+// Music Player list build: resets custom tab state before building the original 93 songs
 X86_EXTERN_FUNC(__imp__sub_000B8740);
 X86_FUNC(sub_000B8740) {
-    game::MarkOwned();
+    game::g_on_custom_tab = false;
+    game::g_saved_orig_valid = false;
     __imp__sub_000B8740(ctx, base);
 }
 
-// next song for the car radio: picks among owned songs, so mark the extras
-// first in case the Music Player has not been opened this session
+// next song for the car radio: if all original songs are muted but custom songs
+// are enabled, temporarily mark one spare slot enabled so the game reaches
+// sub_000B00A0 where PickRadioSong() selects across all original + custom songs.
 X86_EXTERN_FUNC(__imp__sub_00079A60);
 X86_FUNC(sub_00079A60) {
-    game::MarkOwned();
+    const uint32_t player = kernel::R32(game::kPlayerPointer);
+    const uint32_t spare_slot = player ? player + 0x1058 + game::kOriginalSongs * 4 : 0;
+    uint32_t saved_slot = 0;
+    bool patched = false;
+    if (spare_slot && game::g_added.load(std::memory_order_relaxed) > 0 &&
+        !game::HasEnabledOriginalSong(player) && game::HasEnabledCustomSong()) {
+        saved_slot = kernel::R32(spare_slot);
+        kernel::W32(spare_slot, 0xFF010303u);  // {rating=3, pref=3, owned=1, last_played=0xFF}
+        patched = true;
+    }
     __imp__sub_00079A60(ctx, base);
+    if (patched) kernel::W32(spare_slot, saved_slot);
 }
 
 // Music Player tab filter (this): lists owned songs of genre this+0x2C. The
 // input handler wraps the tab between 0 and 4 before calling it; a wrap is
-// turned into a stop at the custom tab instead. The call made when the Music Player opens (right after
-// the list build, returning to 0xC15AE) is never a wrap: the menu object is reused, so its previous tab
-// would otherwise make a reopen at tab 0 after closing on tab 4 look like 4 -> 0.
-namespace game {
-namespace {
-constexpr uint32_t kTabFilterOpenReturn = TC_ADDR(0x000C15AEu);
-uint32_t g_last_tab_menu = 0, g_last_tab = 0;
-bool g_on_custom_tab = false;
-}
-}
+// turned into a stop at the custom tab instead.
 X86_EXTERN_FUNC(__imp__sub_000AFF30);
 X86_FUNC(sub_000AFF30) {
     const uint32_t menu = ctx.ecx;
     uint32_t tab = kernel::R32(menu + 0x2C);
     const bool opening = kernel::R32(ctx.esp) == game::kTabFilterOpenReturn;
-    if (game::g_added && !opening && menu == game::g_last_tab_menu) {
+    if (opening) {
+        game::g_on_custom_tab = false;
+        game::g_saved_orig_valid = false;
+    }
+    if (game::g_added.load(std::memory_order_relaxed) && !opening && menu == game::g_last_tab_menu) {
         const uint32_t last = game::g_last_tab;
         if ((last == 4 && tab == 0) || (last == 0 && tab == 4)) {
             tab = game::kCustomGenre;
@@ -329,11 +378,130 @@ X86_FUNC(sub_000AFF30) {
     }
     game::g_last_tab_menu = menu;
     game::g_last_tab = tab;
-    if (tab == game::kCustomGenre && !game::g_on_custom_tab) LOGR("radio: custom music tab opened");
-    game::g_on_custom_tab = tab == game::kCustomGenre;
+
+    const bool want_custom = (tab == game::kCustomGenre) && game::g_added.load(std::memory_order_relaxed) > 0;
+    if (want_custom && !game::g_on_custom_tab) {
+        LOGR("radio: custom music tab opened (%u songs)", game::g_added.load(std::memory_order_relaxed));
+        game::EnterCustomTab(menu);
+        game::g_on_custom_tab = true;
+    } else if (!want_custom && game::g_on_custom_tab) {
+        game::LeaveCustomTab(menu, true);
+    }
     __imp__sub_000AFF30(ctx, base);
 }
 
+// Song name hash getter (this, song_index)
+X86_EXTERN_FUNC(__imp__sub_000B0020);
+X86_FUNC(sub_000B0020) {
+    const uint32_t ret = kernel::R32(ctx.esp);
+    const uint32_t count = game::g_added.load(std::memory_order_relaxed);
+    if (ret == game::kMenuSongNameReturn && game::g_on_custom_tab) {
+        const uint32_t idx = kernel::R32(ctx.esp + 4);
+        if (idx < count) {
+            ctx.eax = game::kTextHashBase + idx * 2;
+            ctx.esp += 8;
+            return;
+        }
+    } else if (ret == game::kNowPlayingSong) {
+        const uint32_t track = ctx.ebx;
+        if (track > game::kOriginalLastTrack && track - game::kOriginalLastTrack - 1 < count) {
+            ctx.eax = game::kTextHashBase + (track - game::kOriginalLastTrack - 1) * 2;
+            ctx.esp += 8;
+            return;
+        }
+    }
+    __imp__sub_000B0020(ctx, base);
+}
+
+// Band name hash getter (this, song_index)
+X86_EXTERN_FUNC(__imp__sub_000B0060);
+X86_FUNC(sub_000B0060) {
+    const uint32_t ret = kernel::R32(ctx.esp);
+    const uint32_t count = game::g_added.load(std::memory_order_relaxed);
+    if (ret == game::kMenuBandNameReturn && game::g_on_custom_tab) {
+        const uint32_t idx = kernel::R32(ctx.esp + 4);
+        if (idx < count) {
+            ctx.eax = game::kTextHashBase + idx * 2 + 1;
+            ctx.esp += 8;
+            return;
+        }
+    } else if (ret == game::kNowPlayingBand) {
+        const uint32_t track = ctx.ebx;
+        if (track > game::kOriginalLastTrack && track - game::kOriginalLastTrack - 1 < count) {
+            ctx.eax = game::kTextHashBase + (track - game::kOriginalLastTrack - 1) * 2 + 1;
+            ctx.esp += 8;
+            return;
+        }
+    }
+    __imp__sub_000B0060(ctx, base);
+}
+
+// FileNumber getter (this, song_index)
+X86_EXTERN_FUNC(__imp__sub_000B00A0);
+X86_FUNC(sub_000B00A0) {
+    const uint32_t ret = kernel::R32(ctx.esp);
+    const uint32_t count = game::g_added.load(std::memory_order_relaxed);
+    if (count > 0) {
+        if (ret == game::kNowPlayingFind1 || ret == game::kNowPlayingFind2) {
+            const uint32_t track = ctx.ebx;
+            if (track > game::kOriginalLastTrack && track - game::kOriginalLastTrack - 1 < count) {
+                ctx.eax = track;
+                ctx.esp += 8;
+                return;
+            }
+        } else if (ret == game::kRadioPickReturn) {
+            const auto [is_custom, idx] = game::PickRadioSong();
+            if (is_custom) {
+                ctx.eax = game::kOriginalLastTrack + 1 + idx;
+                ctx.esp += 8;
+                return;
+            }
+            if (idx != UINT32_MAX) {
+                kernel::W32(ctx.esp + 4, idx);
+                __imp__sub_000B00A0(ctx, base);
+                return;
+            }
+        }
+    }
+    __imp__sub_000B00A0(ctx, base);
+}
+
+// Music Player close writeback: save custom ratings host-side and write back the
+// snapshotted original songs' ratings/owned flags to player+0x1058.
+X86_EXTERN_FUNC(__imp__sub_000B0160);
+X86_FUNC(sub_000B0160) {
+    if (game::g_on_custom_tab && kernel::R32(ctx.esp) == game::kMenuCloseRatingReturn) {
+        const uint32_t idx = kernel::R32(ctx.esp + 4);
+        const uint32_t rating = kernel::R32(ctx.esp + 8);
+        if (idx < game::g_added.load(std::memory_order_relaxed) && rating <= 5)
+            game::g_extra_ratings[idx] = uint8_t(rating);
+        if (game::g_saved_orig_valid && idx < game::kOriginalSongs) {
+            kernel::W32(ctx.esp + 8, uint32_t(game::g_saved_orig_entries[idx].rating));
+            __imp__sub_000B0160(ctx, base);
+            return;
+        }
+        ctx.esp += 12;
+        return;
+    }
+    __imp__sub_000B0160(ctx, base);
+}
+
+X86_EXTERN_FUNC(__imp__sub_000B0190);
+X86_FUNC(sub_000B0190) {
+    if (game::g_on_custom_tab && kernel::R32(ctx.esp) == game::kMenuCloseOwnedReturn) {
+        const uint32_t idx = kernel::R32(ctx.esp + 4);
+        const bool last = (idx == game::kSongSlots - 1);
+        if (game::g_saved_orig_valid && idx < game::kOriginalSongs) {
+            kernel::W32(ctx.esp + 8, game::g_saved_orig_entries[idx].owned & 0xFFu);
+            __imp__sub_000B0190(ctx, base);
+        } else {
+            ctx.esp += 12;
+        }
+        if (last) game::LeaveCustomTab(game::g_saved_orig_menu, false);
+        return;
+    }
+    __imp__sub_000B0190(ctx, base);
+}
 
 // text lookup (this, hash, bool* found)
 X86_EXTERN_FUNC(__imp__sub_00260710);
@@ -349,7 +517,7 @@ X86_FUNC(sub_00260710) {
         return;
     }
     const uint32_t index = (hash - game::kTextHashBase) / 2;
-    if (hash - game::kTextHashBase >= game::kMaxExtras * 2 || index >= game::g_added) {
+    if (hash - game::kTextHashBase >= game::kMaxExtras * 2 || index >= game::g_added.load(std::memory_order_relaxed)) {
         __imp__sub_00260710(ctx, base);
         return;
     }

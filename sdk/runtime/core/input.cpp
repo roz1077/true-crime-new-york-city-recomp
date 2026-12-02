@@ -510,6 +510,8 @@ std::atomic<uint32_t> g_binding_generation{1};
 bool g_custom_bindings = false;  // [controls] was read; otherwise the defaults follow the letter keys
 KeyBinding g_keys[kKeyBindingCount];
 PadBinding g_pad[kPadBindingCount];
+std::atomic<uint32_t> g_hud_toggle_key{0};
+std::atomic<bool> g_hud_hidden{false};
 
 std::string KeyName(uint32_t key) {
     if (key & kMouseKey) return (key & 0xFF) < 5 ? kMouseNames[key & 0xFF] : "";
@@ -559,6 +561,20 @@ bool CanBindKey(uint32_t key) {
     return key && KeyCode(key);
 }
 
+uint32_t HudToggleKey() { return g_hud_toggle_key.load(std::memory_order_relaxed); }
+
+void SetHudToggleKey(uint32_t key) {
+    if (key && (!CanBindKey(key) || key == SDLK_F10)) key = 0;
+    g_hud_toggle_key.store(key, std::memory_order_relaxed);
+}
+
+bool HudHidden() { return g_hud_hidden.load(std::memory_order_relaxed); }
+
+void ToggleHudHidden() {
+    bool cur = g_hud_hidden.load(std::memory_order_relaxed);
+    while (!g_hud_hidden.compare_exchange_weak(cur, !cur, std::memory_order_relaxed)) {}
+}
+
 void LoadBindings(const void* toml_table) {
     const auto& t = *static_cast<const toml::table*>(toml_table);
     // The old letter keys (before [controls]) are integers: 'R' is 82.
@@ -569,6 +585,7 @@ void LoadBindings(const void* toml_table) {
     std::lock_guard lock(g_bindings_lock);
     DefaultKeyBindings(g_keys);
     DefaultPadBindings(g_pad);
+    g_hud_toggle_key.store(0, std::memory_order_relaxed);
     g_binding_generation.fetch_add(1, std::memory_order_relaxed);
     const auto* controls = t["controls"].as_table();
     g_custom_bindings = controls != nullptr;
@@ -587,6 +604,11 @@ void LoadBindings(const void* toml_table) {
                 else if (slot < 4 && std::find(binding.keys, binding.keys + slot, key) == binding.keys + slot)
                     binding.keys[slot++] = key;
             }
+        }
+        if (const auto name = (*keyboard)["toggle_hud"].value<std::string>(); name && !name->empty()) {
+            const uint32_t key = KeyFromName(*name);
+            if (CanBindKey(key) && key != SDLK_F10) g_hud_toggle_key.store(key, std::memory_order_relaxed);
+            else LOGR("input: unsupported key '%s' for toggle_hud ignored", name->c_str());
         }
     }
     if (const auto* controller = (*controls)["controller"].as_table()) {
@@ -796,6 +818,8 @@ void SaveBindings(void* toml_table) {
             if (key) names.push_back(KeyName(key));
         keyboard.insert(kActionNames[i], std::move(names));
     }
+    const uint32_t hud_key = HudToggleKey();
+    keyboard.insert("toggle_hud", hud_key ? KeyName(hud_key) : std::string{});
     for (int i = 0; i < kPadBindingCount; ++i) controller.insert(kPadInputNames[i], PadSourceName(pad[i].source));
     t.insert_or_assign("controls", toml::table{{"keyboard", std::move(keyboard)}, {"controller", std::move(controller)}});
     // [controls] replaces the old letter keys

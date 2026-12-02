@@ -359,7 +359,7 @@ struct Graphics {
         if (Section("CUSTOM MUSIC")) ImGui::EndTable();
         ImGui::TextWrapped("Drop songs into the music folder (mp3, ogg, flac, wav or wma).");
         ImGui::BulletText("A file named after a Music Player song, 6000 to 6092, replaces that song.");
-        ImGui::BulletText("Any other file is added as a new song on the CUSTOM MUSIC tab (up to 35).");
+        ImGui::BulletText("Any other file is added as a new song on the CUSTOM MUSIC tab (up to 128).");
         ImGui::BulletText("Name files \"Band - Title.mp3\" to show the band.");
         ImGui::Spacing();
 
@@ -476,22 +476,26 @@ struct Graphics {
 struct Controls {
     input::KeyBinding keys[input::kKeyBindingCount];
     input::PadBinding pad[input::kPadBindingCount];
-    // what is being captured: a keyboard row and slot, or a controller row; -1 none
+    uint32_t hud_toggle_key = 0;
+    // what is being captured: a keyboard row and slot, a controller row, or the HUD toggle hotkey; -1 none
     int key_row = -1, key_slot = 0, pad_row = -1;
+    bool hud_capturing = false;
     std::vector<SDL_Gamepad *> gamepads;
 
     Controls() {
         input::KeyBindings(keys);
         input::PadBindings(pad);
+        hud_toggle_key = input::HudToggleKey();
     }
     ~Controls() {
         for (auto *gamepad : gamepads) SDL_CloseGamepad(gamepad);
     }
-    bool Capturing() const { return key_row >= 0 || pad_row >= 0; }
+    bool Capturing() const { return key_row >= 0 || pad_row >= 0 || hud_capturing; }
 
     // pushes the tables into the input module and the settings edits
     void Commit(toml::table &edits) {
         input::SetBindings(keys, pad);
+        input::SetHudToggleKey(hud_toggle_key);
         toml::table written;
         input::SaveBindings(&written);
         if (auto *controls = written["controls"].as_table()) edits.insert_or_assign("controls", *controls);
@@ -533,6 +537,18 @@ struct Controls {
             const SDL_Keycode key = event.key.key;
             if (key == SDLK_ESCAPE) {
                 key_row = pad_row = -1;
+                hud_capturing = false;
+            } else if (hud_capturing) {
+                if (key == SDLK_DELETE) {
+                    hud_toggle_key = 0;
+                    hud_capturing = false;
+                    Commit(edits);
+                } else if (key != SDLK_F10 && key != SDLK_RETURN && key != SDLK_UP && key != SDLK_DOWN &&
+                           key != SDLK_LEFT && key != SDLK_RIGHT && input::CanBindKey(uint32_t(key))) {
+                    hud_toggle_key = uint32_t(key);
+                    hud_capturing = false;
+                    Commit(edits);
+                }
             } else if (key_row >= 0) {
                 if (key == SDLK_DELETE) SetKey(0, edits);
                 else if (key != SDLK_RETURN && key != SDLK_UP && key != SDLK_DOWN && key != SDLK_LEFT &&
@@ -542,9 +558,18 @@ struct Controls {
             return true;
         }
         if (event.type == SDL_EVENT_KEY_UP || event.type == SDL_EVENT_TEXT_INPUT) return true;
-        if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && key_row >= 0) {
+        if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && (key_row >= 0 || hud_capturing)) {
             constexpr int mouse[] = {-1, 0, 1, 2, 3, 4};  // SDL's 1-based buttons
-            if (event.button.button <= 5) SetKey(input::MouseKey(mouse[event.button.button]), edits);
+            if (event.button.button <= 5) {
+                const uint32_t mk = input::MouseKey(mouse[event.button.button]);
+                if (hud_capturing) {
+                    hud_toggle_key = mk;
+                    hud_capturing = false;
+                    Commit(edits);
+                } else {
+                    SetKey(mk, edits);
+                }
+            }
             return true;
         }
         if (pad_row >= 0) {
@@ -693,10 +718,12 @@ struct Controls {
                         key_row = row;
                         key_slot = slot;
                         pad_row = -1;
+                        hud_capturing = false;
                     }
                     if (ImGui::IsItemClicked(ImGuiMouseButton_Right) && key) {
                         key_row = row;
                         key_slot = slot;
+                        hud_capturing = false;
                         SetKey(0, edits);
                     }
                     if (clash && ImGui::IsItemHovered()) ImGui::SetTooltip("Also bound to another action");
@@ -706,11 +733,38 @@ struct Controls {
                 }
                 ImGui::PopID();
             }
+            if (group.last == 18) {
+                ImGui::PushID("toggle_hud");
+                ImGui::TableNextColumn();
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextUnformatted("Toggle HUD (screenshots)");
+                ImGui::TableNextColumn();
+                if (hud_capturing) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4{0.55f, 0.36f, 0.10f, 1});
+                const std::string text = hud_capturing ? "Press a key..."
+                                                       : hud_toggle_key ? KeyName(hud_toggle_key) : "-";
+                if (ImGui::Button(text.c_str(), {-1, 0})) {
+                    hud_capturing = true;
+                    key_row = -1;
+                    pad_row = -1;
+                }
+                if (ImGui::IsItemClicked(ImGuiMouseButton_Right) && hud_toggle_key) {
+                    hud_toggle_key = 0;
+                    hud_capturing = false;
+                    Commit(edits);
+                }
+                if (hud_capturing) ImGui::PopStyleColor();
+                ImGui::TableNextColumn();
+                ImGui::TableNextColumn();
+                ImGui::TableNextColumn();
+                ImGui::PopID();
+            }
             ImGui::EndTable();
         }
         if (ImGui::Button("Reset keyboard")) {
             input::DefaultKeys(keys);
+            hud_toggle_key = 0;
             key_row = -1;
+            hud_capturing = false;
             Commit(edits);
         }
 
@@ -737,6 +791,7 @@ struct Controls {
                     if (ImGui::Button(capturing ? "Press a button..." : PadName(pad[row].source).c_str(), {-1, 0})) {
                         pad_row = row;
                         key_row = -1;
+                        hud_capturing = false;
                     }
                     ImGui::EndDisabled();
                     if (capturing) ImGui::PopStyleColor();

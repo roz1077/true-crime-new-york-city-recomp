@@ -11,6 +11,7 @@ constexpr uint32_t TC_ADDR(uint32_t usa) {
         case 0x0001E492u: return 0x0001E4B2u;
         case 0x00061A16u: return 0x00061A96u;
         case 0x0007E1BAu: return 0x0007E2DAu;
+        case 0x0007E900u: return 0x0007EA20u;
         case 0x0007EAC0u: return 0x0007EBE0u;
         case 0x0007F510u: return 0x0007F650u;
         case 0x000802E0u: return 0x00080420u;
@@ -74,10 +75,14 @@ constexpr uint32_t TC_ADDR(uint32_t usa) {
         case 0x00191800u: return 0x00191D40u;
         case 0x001A6870u: return 0x001A6E20u;  // start street race (dev menu)
         case 0x001B50ECu: return 0x001B57ECu;
+        case 0x001BA40Eu: return 0x001BAB0Eu;
         case 0x001BFFFBu: return 0x001C06FBu;
+        case 0x001C7629u: return 0x001C7D29u;
         case 0x001CCC46u: return 0x001CD346u;
         case 0x001CCC72u: return 0x001CD372u;
         case 0x001CF101u: return 0x001CF801u;
+        case 0x001D0316u: return 0x001D0A16u;
+        case 0x001D07C0u: return 0x001D0EC0u;
         case 0x0021CF50u: return 0x0021D510u;
         case 0x0021D0E0u: return 0x0021D6A0u;
         case 0x0021DC00u: return 0x0021E1C0u;
@@ -108,6 +113,7 @@ constexpr uint32_t TC_ADDR(uint32_t usa) {
         case 0x002D9E10u: return 0x002DA4C0u;
         case 0x002D9E14u: return 0x002DA4C4u;
         case 0x002D9E18u: return 0x002DA4C8u;
+        case 0x002DA270u: return 0x002D4CCCu;
         case 0x002E78BCu: return 0x002E7F7Cu;
         case 0x002E78C0u: return 0x002E7F80u;
         case 0x002E7C5Cu: return 0x002E831Cu;
@@ -611,3 +617,35 @@ constexpr uint32_t TC_ADDR(uint32_t usa) {
 #define __imp__sub_0013E5A0 __imp__sub_0013EAE0
 #define sub_000AE0D0 sub_000AE480
 #define __imp__sub_000AE0D0 __imp__sub_000AE480
+#define sub_000143B0 sub_000143B0
+#define __imp__sub_000143B0 __imp__sub_000143B0
+#define sub_00083610 sub_00083730
+#define __imp__sub_00083610 __imp__sub_00083730
+#define sub_001B9A00 sub_001BA100
+#define __imp__sub_001B9A00 __imp__sub_001BA100
+#define sub_0021E7D0 sub_0021ED90
+#define __imp__sub_0021E7D0 __imp__sub_0021ED90
+#define sub_0007D100 sub_0007D220
+#define __imp__sub_0007D100 __imp__sub_0007D220
+#define sub_00086D60 sub_00086E80
+#define __imp__sub_00086D60 __imp__sub_00086E80
+#define sub_001B9930 sub_001BA030
+#define __imp__sub_001B9930 __imp__sub_001BA030
+#define sub_001D0AC0 sub_001D11C0
+#define __imp__sub_001D0AC0 __imp__sub_001D11C0
+#define sub_0021CB40 sub_0021D100
+#define __imp__sub_0021CB40 __imp__sub_0021D100
+#define sub_000B0020 sub_000B03D0
+#define __imp__sub_000B0020 __imp__sub_000B03D0
+#define sub_000B0060 sub_000B0410
+#define __imp__sub_000B0060 __imp__sub_000B0410
+#define sub_000B00A0 sub_000B0450
+#define __imp__sub_000B00A0 __imp__sub_000B0450
+#define sub_000B0160 sub_000B0510
+#define __imp__sub_000B0160 __imp__sub_000B0510
+#define sub_000B0190 sub_000B0540
+#define __imp__sub_000B0190 __imp__sub_000B0540
+#define sub_002574A0 sub_00257AD0
+#define __imp__sub_002574A0 __imp__sub_00257AD0
+#define sub_0005E4C0 sub_0005E530
+#define __imp__sub_0005E4C0 __imp__sub_0005E530

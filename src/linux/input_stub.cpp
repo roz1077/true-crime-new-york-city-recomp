@@ -31,6 +31,10 @@ bool MouseMovedRecently() { return false; }
 bool MouseLookStickActive() { return false; }
 
 bool CanBindKey(uint32_t) { return false; }
+uint32_t HudToggleKey() { return 0; }
+void SetHudToggleKey(uint32_t) {}
+bool HudHidden() { return false; }
+void ToggleHudHidden() {}
 void LoadBindings(const void*) {}
 void SaveBindings(void*) {}
 uint32_t BindingGeneration() { return 1; }

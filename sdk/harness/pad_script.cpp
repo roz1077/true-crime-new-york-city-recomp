@@ -81,6 +81,10 @@ bool DirectAimRecent() { return false; }
 bool KeyboardMouseActive() { return false; }
 bool ConsumeMouseAim(float&, float&) { return false; }
 bool CanBindKey(uint32_t) { return true; }
+uint32_t HudToggleKey() { return 0; }
+void SetHudToggleKey(uint32_t) {}
+bool HudHidden() { return false; }
+void ToggleHudHidden() {}
 void UseDirectMouseAim() {}
 void SetUiActive(bool) {}
 void KeyBindings(KeyBinding (&out)[kKeyBindingCount]) {

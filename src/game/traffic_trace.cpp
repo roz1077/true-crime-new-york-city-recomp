@@ -1,4 +1,5 @@
 #include "game_addresses.h"
+#include "parked_cars.h"
 #include "core/dev_env.h"
 // Vehicle spawn diagnostics and shared character-model loading fixes.
 #include <algorithm>
@@ -288,6 +289,7 @@ bool AddModelRecord(X86Context &ctx, uint8_t *base, uint32_t world, uint32_t ind
 
 X86_EXTERN_FUNC(__imp__sub_000158F0);
 X86_FUNC(sub_000158F0) {
+    const parked_cars::ScopedTrafficUsedAdjust adjust(base);
     if (!TraceEnabled()) return __imp__sub_000158F0(ctx, base);
     const uint32_t caller = X86_MEM32(ctx.esp);
     __imp__sub_000158F0(ctx, base);
@@ -304,10 +306,11 @@ X86_FUNC(sub_000823C0) {
 
 X86_EXTERN_FUNC(__imp__sub_0007DD80);
 X86_FUNC(sub_0007DD80) {
-    if (!TraceEnabled()) return __imp__sub_0007DD80(ctx, base);
-    const auto request = ReadRequest(ctx, base);
+    const bool trace = TraceEnabled();
+    const auto request = trace ? ReadRequest(ctx, base) : SpawnRequest{};
     __imp__sub_0007DD80(ctx, base);
-    TraceSpawn("7DD80", ctx, base, request);
+    if (ctx.eax) parked_cars::OnParkedSpawn(base, ctx.eax);
+    if (trace) TraceSpawn("7DD80", ctx, base, request);
 }
 
 // 0x14170 picks a model from world+0x27A0 for the chosen traffic ref's category.

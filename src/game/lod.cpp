@@ -18,8 +18,8 @@
 //             code as 0x142CF0, which wraps 0x13F4C0
 // A scope flag covers every path under them, not just one return address.
 //
-// The object_detail setting scales the depth those selectors see: 1 (original), 1/2, 1/4, or 0 (always the
-// highest detail). Distant pedestrians are not affected: they are LowPed.XB2 stand-ins (0x1B4730, up to
+// The object_detail setting scales the depth those selectors see: 1 (original), 1/2 (2x), 1/4 (4x), or 1/6 (6x).
+// Distant pedestrians are not affected: they are LowPed.XB2 stand-ins (0x1B4730, up to
 // seven a frame) until the game swaps in a real pedestrian close by.
 
 #include <atomic>
@@ -33,26 +33,35 @@
 #include "xdk/hle.h"
 
 X86_EXTERN_FUNC(__imp__sub_0021E1A0);
+X86_EXTERN_FUNC(sub_001B9930);
 
 namespace {
 
-float Scale() {
+uint32_t ObjectDetailLevel() {
     // a single aligned 32-bit field the menu stores; read on the game thread many times a frame
     const uint32_t level = std::atomic_ref(app::Get().object_detail).load(std::memory_order_relaxed);
-    constexpr float kScales[] = {1.0f, 0.5f, 0.25f, 0.0f};
-    return kScales[level < 4 ? level : 0];
+    return level < 4 ? level : 0;
+}
+
+float Scale() {
+    constexpr float kScales[] = {1.0f, 0.5f, 0.25f, 1.0f / 6.0f};
+    return kScales[ObjectDetailLevel()];
 }
 
 // set while a vehicle draw routine runs on this (the game's) thread
 thread_local uint32_t t_vehicle = 0;
-// Object types (vtables) that keep the setting inside the dynamic-object draw 0x13F4C0. That routine draws
-// every moving object (cars, characters, spawners), so it is scoped as a whole above; 0x2D5A7C is the active
-// car and paints its detailed mesh at any distance. Parked cars that have not been woken (touched) carry only
-// their low-detail textures and drew bare with the detailed mesh, so other types keep the game's own depth.
+// Object types (vtables) that keep the setting inside the dynamic-object draw 0x13F4C0.
+// 0x2DA270 is the vehicle class (moving, player, and parked cars). Parked cars spawn via
+// sub_001D0AC0 with active=0, which normally passes 0x4A to sub_0021E7D0 (skipping child
+// nodes) and overwrites body/wheel LOD 0 switch_depth with 1e-9f (0x2DB304) to force LOD 1.
+// Scaling depth to 0.0f at Maximum defeated the 1e-9f sentinel and drew an incomplete LOD 0.
+// Now parked_cars.cpp clears bit 0x02 (0x4A -> 0x48), Maximum clamps depth to 1e-5f (> 1e-9f),
+// and sub_001D0AC0 restores parked cars' real LOD 0 switch_depth when Object detail is raised.
 // XBE_VEHICLE_LOD (comma-separated hex vtables) replaces the list, for testing other types.
 thread_local bool t_allowed = false;
 constexpr uint32_t kActiveCarVtable = TC_ADDR(0x2D5A7C);
 constexpr uint32_t kTrafficCarVtable = TC_ADDR(0x2D9654);
+constexpr uint32_t kVehicleVtable = TC_ADDR(0x2DA270);
 // Vehicle lamps. Before each body draw (0x13F585, 0x13F7A0) the dynamic-object draw sets material bit 0x8000 (lamps
 // lit) when the low 16 bits of [object+0x70] are below the night amount at 0x363D44, which climbs from 0 to 0xFFFF
 // through dusk and falls through dawn, so lamps come on object by object. [object+0x70] is the object's X position,
@@ -72,6 +81,7 @@ bool AllowedType(uint32_t vtable) {
         if (const char *env = DevEnv("XBE_VEHICLE_LOD"); !env) {
             list[n++] = kActiveCarVtable;
             list[n++] = kTrafficCarVtable;
+            list[n++] = kVehicleVtable;
         } else {
             const char *p = env;
             while (*p && n < 16) {
@@ -122,8 +132,15 @@ void ScaleDepth(X86Context &ctx, uint8_t *base, uint32_t offset) {
     float depth;
     std::memcpy(&depth, base + ctx.esp + offset, 4);
     depth *= scale;
+    // Never drop below 1e-5f for positive depths: the engine uses 1e-9f (0x2DB304) as a
+    // sentinel meaning "always skip LOD 0" (since 0.0f means infinite range).
+    if (depth > 0.0f && depth < 1e-5f) depth = 1e-5f;
     std::memcpy(base + ctx.esp + offset, &depth, 4);
 }
+
+thread_local bool t_in_parked_ctor = false;
+thread_local bool t_captured_parked_lod = false;
+thread_local float t_saved_switch_depth = 0.0f;
 
 } // namespace
 
@@ -229,4 +246,71 @@ X86_FUNC(sub_00137C00) {
         if ((calls & 0xFFFF) == 0) LOGR("instance cull: %u calls, last size %.3f, %u under 1.0", calls, X87_ST(0), small);
     }
     if (factor != 1.0 && ret == TC_ADDR(0x00144670)) X87_ST(0) *= factor;
+}
+
+// Capture the model's real LOD 0 switch_depth during parked-car construction (sub_001D0AC0 ->
+// sub_001D0020) right before sub_001D0020 overwrites it with the 1e-9f "skip LOD 0" sentinel.
+X86_EXTERN_FUNC(__imp__sub_0021CB40);
+X86_FUNC(sub_0021CB40) {
+    const bool capture = t_in_parked_ctor && X86_MEM32(ctx.esp) == TC_ADDR(0x001D07C0u);
+    const uint32_t veh = capture ? X86_MEM32(ctx.esp + 4) : 0;
+    __imp__sub_0021CB40(ctx, base);
+    if (capture && veh && mem::IsCommitted(veh + 0x2Fu)) {
+        const uint32_t body_lod = X86_MEM32(veh + 0x2Cu);
+        if (body_lod && mem::IsCommitted(body_lod + 0x0Bu) && X86_MEM32(body_lod + 0x04u) != 0) {
+            t_saved_switch_depth = X86_MEMF32(body_lod + 0x08u);
+            t_captured_parked_lod = true;
+        }
+    }
+}
+
+// Parked car constructor (sub_001D0AC0): when Object detail is above Original, restore the
+// model's real LOD 0 switch_depth on body, wheels, and child parts (sub_001B9930) instead of
+// leaving them pinned to LOD 1 via 1e-9f, so parked cars share the same full-detail LOD range
+// as moving cars while remaining parked and sleeping ([veh+0xC4] == 0, [veh+0x19] == 1).
+X86_EXTERN_FUNC(__imp__sub_001D0AC0);
+X86_FUNC(sub_001D0AC0) {
+    const bool want_detail = ObjectDetailLevel() > 0;
+    const bool prev_in = t_in_parked_ctor;
+    const bool prev_cap = t_captured_parked_lod;
+    const float prev_depth = t_saved_switch_depth;
+    t_in_parked_ctor = want_detail;
+    t_captured_parked_lod = false;
+    t_saved_switch_depth = 0.0f;
+
+    __imp__sub_001D0AC0(ctx, base);
+
+    const uint32_t veh = ctx.eax;
+    if (want_detail && t_captured_parked_lod && veh && mem::IsCommitted(veh + 0x39Fu)) {
+        const uint32_t body_lod = X86_MEM32(veh + 0x2Cu);
+        if (body_lod && mem::IsCommitted(body_lod + 0x0Bu)) {
+            X86_MEMF32(body_lod + 0x08u) = t_saved_switch_depth;
+            for (uint32_t i = 0; i < 4; ++i) {
+                const uint32_t wheel = X86_MEM32(veh + 0x390u + i * 4u);
+                if (!wheel || !mem::IsCommitted(wheel + 0x2Fu)) continue;
+                const uint32_t wlod = X86_MEM32(wheel + 0x2Cu);
+                if (!wlod || !mem::IsCommitted(wlod + 0x0Bu)) continue;
+                if (X86_MEMF32(wlod + 0x08u) < 1e-6f) {
+                    X86_MEMF32(wlod + 0x08u) = t_saved_switch_depth;
+                }
+            }
+            const uint32_t saved_eax = ctx.eax;
+            const uint32_t saved_ecx = ctx.ecx;
+            const uint32_t saved_edx = ctx.edx;
+            uint32_t depth_bits = 0;
+            std::memcpy(&depth_bits, &t_saved_switch_depth, 4);
+            X86_PUSH32(depth_bits);
+            X86_PUSH32(veh);
+            X86_PUSH32(0u);
+            sub_001B9930(ctx, base);
+            ctx.esp += 8;
+            ctx.eax = saved_eax;
+            ctx.ecx = saved_ecx;
+            ctx.edx = saved_edx;
+        }
+    }
+
+    t_in_parked_ctor = prev_in;
+    t_captured_parked_lod = prev_cap;
+    t_saved_switch_depth = prev_depth;
 }
