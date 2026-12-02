@@ -32,7 +32,7 @@ constexpr int kSettle = 30;               // frames (0.5 s at 60 fps)
 constexpr int kHoldNone = 300;            // frames (5 s at 60 fps)
 constexpr float kSceneJump = 40.0f;       // world units in one frame: a load, door, or teleport, not movement
 constexpr float kMaxLampDistance = 60.0f; // beyond this, a point lamp belongs to another area and must not be held
-constexpr float kMaxFitBasis = 200.0f;    // clean projector basis is ~1-25; degenerate radial-spoke fits exceed 1000
+constexpr float kMaxFitBasis = 50.0f;     // clean projector basis is ~1-25; ground-level explosion (~84) and radial-spoke (>1000) fits blow up
 
 struct Light {
     uint8_t vec[16];
@@ -327,6 +327,7 @@ X86_FUNC(sub_00143650) {
         __imp__sub_00143650(ctx, base);
         Write(base, now);
     }
+    if (g_fit == 0 && g_have_lamp && SameLight(g_lamp, now)) g_have_lamp = false;
     Trace(base, self, now, use_committed ? g_committed : now);
 }
 
@@ -350,7 +351,7 @@ X86_FUNC(sub_0025F100) {
             }
             if (i < 12 && value > g_fit_basis_max) g_fit_basis_max = value;
         }
-        if (!NativeLight() && (!finite || g_fit_basis_max > kMaxFitBasis)) {
+        if (!finite || g_fit_basis_max > kMaxFitBasis) {
             ctx.eax &= ~0xFFu;
             g_fit = 0;
         }

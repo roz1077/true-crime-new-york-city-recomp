@@ -39,17 +39,15 @@ inline bool AoFlatNormals() {
     return e && *e == '1';
 }
 
-// A vertical flat surface keeps only this fraction of its screen-space AO. Walls, signs and
-// billboards have no shape of their own to explain an AO band, so the band's edge reads as a hard
-// dark line that slides with the camera; halving the darkening halves the edge's contrast without
-// removing the shading. 0 hides it entirely, 1 is the old behaviour. TCNYC_AO_WALL overrides.
+// Fraction of screen-space AO kept on vertical flat surfaces (walls, signs, billboards).
+// 1.0 keeps full AO (default now that GTAO's self-sample 1-ULP stripe bug is fixed); TCNYC_AO_WALL overrides.
 inline bool AoIgnoreFlatWalls() {
     const char* e = DevEnv("TCNYC_AO_FLATS");
     return !(e && *e == '0');
 }
 
 inline float AoWallKeep() {
-    return std::clamp(AoEnvFloat("TCNYC_AO_WALL", 0.5f), 0.0f, 1.0f);
+    return std::clamp(AoEnvFloat("TCNYC_AO_WALL", 1.0f), 0.0f, 1.0f);
 }
 
 // Temporal AO: accumulate the AO factor across frames, reprojected with the camera, so the GTAO
@@ -179,7 +177,7 @@ static const float kRot4x4[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7,
 #define GTAO_STEPS 6
 #endif
 float FastAcos(float x) {
-    const float a = abs(x);
+    const float a = min(abs(x), 1.0);
     const float r = (-0.156583 * a + 1.570796) * sqrt(1.0 - a);
     return x >= 0 ? r : 3.141593 - r;
 }
@@ -267,7 +265,8 @@ float AoGtao(float2 uv_in, uint2 pix) {
     // Work at the centre of the depth texel actually read. At half resolution an AO pixel's
     // centre falls between two depth texels; placing one texel's depth at that in-between spot
     // put the point off its own surface by half a texel of depth, worst on grazing floors.
-    const float2 uv = (floor(uv_in / src.xy) + 0.5) * src.xy;
+    const float2 upix = floor(uv_in / src.xy);
+    const float2 uv = (upix + 0.5) * src.xy;
     const float z = LinearDepth(RawDepth(uv));
 #if AO_THIN
     // depth change per AO pixel, so the thin-sample test below does not reject a grazing floor
@@ -362,7 +361,13 @@ float AoGtao(float2 uv_in, uint2 pix) {
             [unroll] for (int side = 0; side < 2; side++) {
                 const float2 suv = side == 0 ? uv + off : uv - off;
                 if (suv.x < 0 || suv.x > 1 || suv.y < 0 || suv.y > 1) continue;
-                const float2 cuv = (floor(suv / src.xy) + 0.5) * src.xy;
+                const float2 cpix = floor(suv / src.xy);
+                // Small j=0 steps can land on the centre pixel's own depth texel. Skip them by
+                // texel index so a 1-ULP float32 difference in ViewAt(cuv, zc) - p cannot pass
+                // the distance guard and normalize into a spurious (±1, 0, 0) occluder (which
+                // draws vertical stripes toward the left/right edges of ultrawide screens).
+                if (all(cpix == upix)) continue;
+                const float2 cuv = (cpix + 0.5) * src.xy;
                 const float zc = LinearDepth(RawDepth(cuv));
                 const float3 d = ViewAt(cuv, zc) - p;
                 const float dist = length(d);
@@ -370,7 +375,7 @@ float AoGtao(float2 uv_in, uint2 pix) {
                 // character standing in front of a wall hides the wall's crease behind it; resetting
                 // on every step that hit the character erased the crease and bent the corner shadow
                 // around the silhouette. Skipping keeps what the other steps found.
-                if (dist < 1e-6 || dist >= rad) continue;
+                if (dist < max(1e-4 * z, 1e-5) || dist >= rad) continue;
 #if AO_THIN
                 // A one- or two-pixel depth island (a wire or cable, a thin railing, or a mesh seam)
                 // is not a real occluder: its screen footprint lands on a different depth texel as

@@ -145,6 +145,10 @@ inline bool ViewUpInView(const CameraFrame& cam, int& axis, float (&up)[3]) {
 }
 
 
+// True while the title's gameplay camera is active (false on the title/main menu and most cutscenes).
+// Used so letterbox bars sliding out during a gameplay transition do not force the HUD back to 16:9.
+inline std::atomic<bool> g_gameplay_camera{false};
+
 // DLSS availability, published by the D3D12 backend after its NGX probe. The menu reads it without
 // calling into the renderer; Unknown means the probe has not run yet.
 enum class DlssState : uint32_t { Unknown, Available, Unavailable, NotBuilt };

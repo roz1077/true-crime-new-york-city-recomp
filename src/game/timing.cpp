@@ -34,7 +34,9 @@
 #include "app/app.h"
 #include "common/guest_values.h"
 #include "common/graphics_choices.h"
+#include "common/graphics_menu.h"
 #include "core/log.h"
+#include "gpu/backend.h"
 #include "kernel/kernel.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
@@ -436,8 +438,19 @@ X86_FUNC(sub_001CA180) {
 #endif
 
 namespace {
+bool CameraActive(uint8_t *base) {
+    const uint32_t session = X86_MEM32(kGameSession);
+    if (!session || !mem::IsCommitted(session + 0xAF)) return false;
+    const uint32_t camera = X86_MEM32(session + 0xAC);
+    return camera && mem::IsCommitted(camera + 0x18C) && X86_MEM8(camera + 0x18C) != 0;
+}
+
 void PrepareGameplayTiming(uint8_t *base) {
-    fast_gameplay = !X86_MEM8(kAudioClockMode) && AtGameFrameRate() && !timing::Enabled();
+    gpu::g_gameplay_camera.store(game::GameplayCameraActive(), std::memory_order_relaxed);
+    // Only step at 60 FPS while the gameplay camera is active. During active==0 mission-load /
+    // district-teleport transitions, stepping at 2x frame rate outruns async city streaming so
+    // mission vehicles spawn before street collision loads and fall through the world.
+    fast_gameplay = !X86_MEM8(kAudioClockMode) && AtGameFrameRate() && !timing::Enabled() && CameraActive(base);
 #if TCNYC_DEV_TOOLS
     const bool native = fast_gameplay && !VehicleStepProbe() && NativeGameplayEnabled(base);
     if (native != native_gameplay)

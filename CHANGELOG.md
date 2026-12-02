@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.9.2.6.1 - Beta 6.1 (2026-12-02)
+
+### New in Beta 6.1
+
+- **GTAO vertical stripes fixed & full wall/sign AO restored (D3D12 and Vulkan).** Small `j = 0` GTAO steps that
+  landed on the center pixel's own depth texel could pass the `1e-6` distance guard via a 1-ULP float32 rounding
+  residual and normalize into a spurious `(±1, 0, 0)` occluder, drawing vertical dark lines toward the left and right
+  edges of ultrawide screens. Self-samples are now skipped by depth-texel index, the distance guard scales with depth,
+  `FastAcos` clamps its input, full AO is restored on vertical walls/signs (`AoWallKeep = 1.0`), and the legacy SSAO
+  choice has been removed from the menus (leaving **Off / GTAO**).
+- **Car explosion black-plane shadow fix.** Ground-level point lights spawned by exploding cars could blow up the
+  shadow projector basis (`~84`, vs `1–25` for clean overhead lights) and fill the entire 256×256 shadow map with
+  solid black across roads and sidewalks. Lowered `kMaxFitBasis` to `50.0`, enforced the degenerate-fit guard even
+  when **Stabilize night shadows** is off, and prevented rejected explosion lights from being held.
+- **60 FPS *Enforcer Duties* taxi spawn fix.** Gated 60 FPS stepping on `CameraActive` so `active == 0` mission-load
+  and district-teleport transitions step at native 30 Hz and no longer outrun async street-collision streaming (which
+  previously caused rival taxis to spawn unsnapped and fall through the world).
+- **Traffic road-node crash fix.** Handled a null road-node pointer in `sub_00072660` (NTSC, PAL, and PAL-EU) when
+  a city cell has no road nodes during traffic pathing.
+- **Ultrawide HUD at edges polish (D3D12 and Vulkan).** Fixed pause menus splitting, interrogation meter alignment,
+  sun/streetlight lens flares snapping the HUD to center, car radio / street-sign text splitting, top-right phone icon
+  clipping, bottom-half minimap icons, stencil-clipped minimap road markings, multi-part hint boxes, and the HUD
+  starting at 16:9 during transitions before snapping to ultrawide.
+
 ## 0.9.2.6 - Beta 6 (2026-12-01)
 
 - **PS2-style car-body and dry-road reflections (enabled by default).** Opaque car paint now reflects the live city

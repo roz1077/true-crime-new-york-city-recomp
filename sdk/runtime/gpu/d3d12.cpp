@@ -1502,9 +1502,12 @@ private:
     Frame frames_[kFrames];
     uint64_t frame_ = 0;
     uint64_t world_frame_ = ~0ull;          // frame_ when full-viewport 3D gameplay geometry drew to the main target
-    mutable uint64_t menu_frame_ = ~0ull;   // frame_ when a menu backdrop or cutscene letterbox bar drew
+    mutable uint64_t menu_frame_ = ~0ull;   // frame_ when a menu backdrop or vertical overlay drew
+    mutable uint64_t letterbox_frame_ = ~0ull;  // frame_ when a non-gameplay cutscene/title letterbox bar drew
     mutable uint64_t hint_frame_ = ~0ull;   // frame_ when a top-left tutorial/hint box drew
     mutable float hint_x0_ = 0, hint_y0_ = 0, hint_x1_ = 0, hint_y1_ = 0;
+    mutable uint64_t stencil_shift_frame_ = ~0ull;  // frame_ when a 2D stencil mask (e.g. minimap circle) wrote stencil
+    mutable float stencil_shift_x_ = 0.0f;
     // Host-side light-space wall depth map for interior projective shadows (occludes wall-to-wall bleed-through).
     static constexpr uint32_t kIntShadowSize = 512;
     ComPtr<ID3D12Resource> int_sh_depth_;
@@ -4033,39 +4036,82 @@ float D3D12Backend::UiSqueeze(const State& s, const Assembled& a, const DrawText
             y_hi = std::max(y_hi, xy[1]);
         }
     }
+    // Stencil-clipped 2D draws (e.g. minimap road lines whose unclipped vertices extend outside the
+    // circular stencil mask) must inherit the exact squeeze and shift of the mask that clips them.
+    const bool stencil_on = s.rs[kRsStencilEnable] != 0;
+    const uint32_t stencil_func = stencil_on ? SimpleState(s, kMStencilFunc) : 0x207u;
+    if (stencil_on && stencil_func != 0x207u && stencil_shift_frame_ == frame_) {
+        if (shift_x) *shift_x = stencil_shift_x_;
+        return squeeze;
+    }
+    if (s.scissor_count && s.scissors[2] > s.scissors[0] && s.scissors[3] > s.scissors[1]) {
+        lo = std::max(lo, float(s.scissors[0]));
+        hi = std::min(hi, float(s.scissors[2]));
+        y_lo = std::max(y_lo, float(s.scissors[1]));
+        y_hi = std::min(y_hi, float(s.scissors[3]));
+    }
     const bool full_width = lo <= 0.5f && hi >= float(guest_w_) - 0.5f;
     if (!full_width) {
-        if ((hi - lo) > float(guest_w_) * 0.55f && (y_hi - y_lo) > float(guest_h_) * 0.35f) menu_frame_ = frame_;
-        const bool in_menu = menu_frame_ == frame_ || (frame_ > 0 && menu_frame_ == frame_ - 1);
+        // Keep full-screen/dialog menus and tall vertical overlays (e.g. the interrogation meter)
+        // centered so their attached prompt boxes and endcaps stay aligned with them. Ignore
+        // additive screen-space effects (sun/streetlight flares) so rotating the camera past a flare
+        // never snaps the HUD back to center.
+        const bool additive = SimpleState(s, kMBlendEnable) && SimpleState(s, kMDestBlend) == 1;
+        if (!additive &&
+            (((hi - lo) > float(guest_w_) * 0.55f && (y_hi - y_lo) > float(guest_h_) * 0.35f) ||
+             ((y_hi - y_lo) > float(guest_h_) * 0.22f && (hi - lo) < float(guest_w_) * 0.20f &&
+              lo >= float(guest_w_) * 0.12f && hi <= float(guest_w_) * 0.65f && y_lo < float(guest_h_) * 0.50f &&
+              y_hi > float(guest_h_) * 0.35f)))
+            menu_frame_ = frame_;
+        const bool in_menu = menu_frame_ == frame_ || (frame_ > 0 && menu_frame_ == frame_ - 1) ||
+                             letterbox_frame_ == frame_;
         if (shift_x && render_.ultrawide_hud_edges && world_frame_ == frame_ && !in_menu) {
-            const bool bottom_glyph = (hi - lo) < 24.0f && (y_hi - y_lo) < 34.0f && y_lo > float(guest_h_) * 0.80f;
+            const bool bottom_glyph = (hi - lo) < 24.0f && (y_hi - y_lo) < 34.0f && y_lo > float(guest_h_) * 0.80f &&
+                                      lo >= float(guest_w_) * 0.28f && hi <= float(guest_w_) * 0.72f;
             const bool top_band = y_hi <= float(guest_h_) * 0.25f;
             const bool bot_band = y_lo >= float(guest_h_) * 0.52f;
             // Top-left tutorial / hint boxes (untextured translucent backdrop + enclosed text) can extend
-            // past 35% width or 25% height. Latch the box bounds so both the box and every glyph inside it
-            // shift to the left edge together instead of splitting mid-sentence.
+            // past 26% width or 25% height. Latch the box bounds so both the box and every glyph inside it
+            // shift to the left edge together instead of splitting mid-sentence, while capping the right
+            // edge at 42% so centered street-name signs never get swallowed into the top-left HUD.
             const bool hint_box = !stages.res[0] && lo <= float(guest_w_) * 0.12f && y_lo <= float(guest_h_) * 0.15f &&
                                   y_hi <= float(guest_h_) * 0.45f && (hi - lo) >= float(guest_w_) * 0.12f &&
-                                  hi <= float(guest_w_) * 0.85f;
+                                  hi <= float(guest_w_) * 0.42f;
             if (hint_box) {
-                hint_frame_ = frame_;
-                hint_x0_ = lo;
-                hint_y0_ = y_lo;
-                hint_x1_ = hi;
-                hint_y1_ = y_hi;
+                if (hint_frame_ != frame_) {
+                    hint_frame_ = frame_;
+                    hint_x0_ = lo;
+                    hint_y0_ = y_lo;
+                    hint_x1_ = hi;
+                    hint_y1_ = y_hi;
+                } else {
+                    hint_x0_ = std::min(hint_x0_, lo);
+                    hint_y0_ = std::min(hint_y0_, y_lo);
+                    hint_x1_ = std::max(hint_x1_, hi);
+                    hint_y1_ = std::max(hint_y1_, y_hi);
+                }
             }
             const bool in_hint = hint_frame_ == frame_ && lo >= hint_x0_ - 4.0f && hi <= hint_x1_ + 4.0f &&
                                  y_lo >= hint_y0_ - 4.0f && y_hi <= hint_y1_ + 4.0f;
+            // Keep top-center text (car radio station/track names, banners) from splitting at the left cutoff.
+            const bool top_center_glyph =
+                !in_hint && top_band && (hi - lo) < 32.0f && (y_hi - y_lo) < 42.0f && lo >= float(guest_w_) * 0.18f;
             if (!bottom_glyph) {
-                if (in_hint || (top_band && hi <= float(guest_w_) * 0.35f) ||
+                if (in_hint || (!top_center_glyph && top_band && hi <= float(guest_w_) * 0.26f) ||
                     (bot_band && hi <= float(guest_w_) * 0.42f))
                     *shift_x = -(1.0f - squeeze);
-                else if ((top_band || bot_band) && lo >= float(guest_w_) * 0.64f)
+                else if ((y_hi <= float(guest_h_) * 0.45f && lo >= float(guest_w_) * 0.72f) ||
+                         (bot_band && lo >= float(guest_w_) * 0.64f))
                     *shift_x = 1.0f - squeeze;
             }
         }
+        if (stencil_on && stencil_func == 0x207u) {
+            stencil_shift_frame_ = frame_;
+            stencil_shift_x_ = shift_x ? *shift_x : 0.0f;
+        }
         return squeeze;
     }
+    if (stencil_on && stencil_func == 0x207u) stencil_shift_frame_ = ~0ull;
     const bool picture = stages.res[0] && !stages.rt[0];
     return picture ? squeeze : 1.0f;
 }
@@ -6617,7 +6663,7 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t 
         uint32_t gw = 0, gh = 0;
         SurfaceSize(s.rt, gw, gh);
         if (gw == guest_w_ && gh == guest_h_ && LetterboxBar(a, gw, gh)) {
-            menu_frame_ = frame_;
+            if (!g_gameplay_camera.load(std::memory_order_relaxed)) letterbox_frame_ = frame_;
             if (render_.remove_cutscene_bars) return;
         }
     }

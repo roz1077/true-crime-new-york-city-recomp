@@ -303,3 +303,18 @@ X86_FUNC(sub_00141660) {
     WatchEffectSlot8IfRequested();
     __imp__sub_00141660(ctx, base);
 }
+
+// 0x00072660 (thiscall, ret 8): populates the traffic manager's active road-node list at [this+0x790]
+// from the road node in [esp+4]. Its sole caller (0x00073EC0) queries 0x00144C40, falls back to
+// 0x00069050 (which returns cell->0x40 or cell->0x44, or NULL when a cell has neither — e.g.
+// underground/waterfront cells), and passes eax straight to 0x00072660 without checking for NULL,
+// even though 0x00073EC0 already handles [this+0x790] == 0 right after (0x0007406C).
+X86_EXTERN_FUNC(__imp__sub_00072660);
+X86_FUNC(sub_00072660) {
+    if (X86_MEM32(ctx.esp + 4u) == 0) {
+        X86_MEM32(ctx.ecx + 0x790u) = 0;
+        ctx.esp += 12;
+        return;
+    }
+    __imp__sub_00072660(ctx, base);
+}

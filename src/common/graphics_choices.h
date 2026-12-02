@@ -15,15 +15,15 @@ inline constexpr uint32_t kMinRenderPercent = 20, kMaxRenderPercent = 200;
 inline constexpr uint32_t kAnisoLevels[] = {0, 2, 4, 8, 16}; // 0: as the game asks
 inline constexpr uint32_t kMsaaSamples[] = {0, 2, 4, 8};     // 0: off
 inline constexpr uint32_t kAoModes[] = {0, 3, 1, 2};         // off, quarter, half, full resolution
-// Two menu rows. Ambient occlusion: 0 off, 1 SSAO (listed first: the lighter one), 2 GTAO; it sets
-// app::Settings::ao_method (0 GTAO, 1 SSAO) and turns ao on at ao_quality. Occlusion quality: 3 quarter, 1 half, 2 full.
-inline constexpr uint32_t kAoMethodChoices[] = {0, 1, 2};
+// Two menu rows. Ambient occlusion: 0 off, 1 GTAO; it sets app::Settings::ao_method to 0 (GTAO)
+// and turns ao on at ao_quality. Occlusion quality: 3 quarter, 1 half, 2 full.
+inline constexpr uint32_t kAoMethodChoices[] = {0, 1};
 inline constexpr uint32_t kAoQualities[] = {3, 1, 2};
-inline constexpr uint32_t AoMethodChoice(uint32_t ao, uint32_t method) { return ao == 0 ? 0 : method == 1 ? 1 : 2; }
+inline constexpr uint32_t AoMethodChoice(uint32_t ao, uint32_t /*method*/) { return ao == 0 ? 0 : 1; }
 // applies a method choice: returns the new ao, writes the new method
 inline constexpr uint32_t ApplyAoMethodChoice(uint32_t choice, uint32_t quality, uint32_t &method) {
     if (choice == 0) return 0;
-    method = choice == 1 ? 1 : 0;
+    method = 0;
     return quality == 3 ? 3 : quality == 1 ? 1 : 2;
 }
 // City draw distance (app::Settings::city_range): 0 the game's 3x3 tiles, then a 5x5, 7x7 or 9x9 ring.

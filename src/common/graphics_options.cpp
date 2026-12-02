@@ -801,9 +801,7 @@ const char *Help(Row row) {
     case Row::DepthOfField:
         return "Adds distance blur to the finished 3D frame.";
     case Row::AmbientOcclusion:
-        return "Experimental. Depth-based ambient occlusion. SSAO is cheaper but grainier; GTAO is higher quality. "
-               "Walls, signs and billboards keep half their AO, which softens the moving band edge there; floors, "
-               "roads, props and characters keep all of theirs. Set the resolution with Occlusion quality.";
+        return "Depth-based ground-truth ambient occlusion (GTAO). Set the resolution with Occlusion quality.";
     case Row::AoQuality:
         return "Resolution of the ambient occlusion. Half is cheaper and softer; Full is sharper. Kept while occlusion is off.";
     case Row::BuildingSeamFix:
@@ -1006,7 +1004,7 @@ std::string Value(Row row) {
         return s.dof ? "On" : "Off";
     case Row::AmbientOcclusion:
         {
-            constexpr const char* kNames[] = {"Off", "SSAO", "GTAO"};
+            constexpr const char* kNames[] = {"Off", "GTAO"};
             return kNames[choices::AoMethodChoice(s.ao, s.ao_method)];
         }
     case Row::AoQuality:

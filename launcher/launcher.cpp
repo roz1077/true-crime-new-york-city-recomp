@@ -255,7 +255,7 @@ struct Graphics {
         if (Section("LIGHTING & EFFECTS")) {
             uint32_t ao_choice = AoMethodChoice(settings.ao, settings.ao_method);
             if (Choice("Ambient occlusion", "ao_choice", ao_choice, kAoMethodChoices, [](uint32_t v) {
-                    constexpr const char *names[] = {"Off", "SSAO", "GTAO"};
+                    constexpr const char *names[] = {"Off", "GTAO"};
                     return std::string(names[v]);
                 })) {
                 edits.erase("ao_choice");

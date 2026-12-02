@@ -567,7 +567,7 @@ inline void Text(const Values &v, Option option, char (&text)[kTextBytes]) {
         std::snprintf(text, kTextBytes, "DEPTH OF FIELD %s", OnOff(v.dof));
         break;
     case Option::AmbientOcclusion: {
-        constexpr const char *kNames[] = {"OFF", "SSAO", "GTAO"};
+        constexpr const char *kNames[] = {"OFF", "GTAO"};
         std::snprintf(text, kTextBytes, "OCCLUSION %s", kNames[choices::AoMethodChoice(v.ao, v.ao_method)]);
         break;
     }

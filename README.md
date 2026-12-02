@@ -7,14 +7,14 @@
 </p>
 
 <p align="center">
-  <a href="../../releases/tag/v0.9.2-beta.6"><img alt="Beta 6 release" height="20" src="https://img.shields.io/badge/release-v0.9.2--beta.6-blue"></a>
+  <a href="../../releases/tag/v0.9.2-beta.6.1"><img alt="Beta 6.1 release" height="20" src="https://img.shields.io/badge/release-v0.9.2--beta.6.1-blue"></a>
   <img alt="Windows and Linux" height="20" src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-2ea44f">
   <a href="LICENSE"><img alt="MIT license" height="20" src="https://img.shields.io/badge/license-MIT-green"></a>
   <img alt="Beta" height="20" src="https://img.shields.io/badge/status-beta-orange">
 </p>
 
 <p align="center">
-  <a href="../../releases/tag/v0.9.2-beta.6"><strong>Download</strong></a> ·
+  <a href="../../releases/tag/v0.9.2-beta.6.1"><strong>Download</strong></a> ·
   <a href="README-LINUX.md">Linux / SteamOS guide</a> ·
   <a href="#building-from-source">Build from source</a> ·
   <a href="../../issues">Report an issue</a>
