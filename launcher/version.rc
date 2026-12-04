@@ -19,8 +19,8 @@ BEGIN
     BEGIN
         BLOCK "040904b0"
         BEGIN
-            VALUE "CompanyName", "True Crime NYC Xbox Port contributors"
-            VALUE "FileDescription", "True Crime: New York City - Xbox recomp"
+            VALUE "CompanyName", "NYC REEDux contributors"
+            VALUE "FileDescription", "NYC REEDux - native static recompilation"
             VALUE "FileVersion", "0.9.2.605"
             VALUE "InternalName", "TrueCrimeNYC"
 #if TCNYC_PAL_EU
@@ -30,7 +30,7 @@ BEGIN
 #else
             VALUE "OriginalFilename", "TrueCrimeNYC.exe"
 #endif
-            VALUE "ProductName", "True Crime: New York City"
+            VALUE "ProductName", "NYC REEDux"
             VALUE "ProductVersion", "0.9.2.605"
             VALUE "Comments", "Unofficial native port. Requires the user's own game files."
         END

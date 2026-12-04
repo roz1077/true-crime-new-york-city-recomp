@@ -159,8 +159,8 @@ void DrawUi(double fps) {
 
 // what the runtime asks of the game; strings must be set, hooks may stay null
 const app::GameInfo app::kGame = {
-    .title = L"True Crime: New York City", // window and splash
-    .short_title = L"True Crime NYC",      // message boxes
+    .title = L"NYC REEDux",                // window and splash
+    .short_title = L"NYC REEDux",          // message boxes
 #if TCNYC_PAL_EU
     .name = L"TrueCrimeNYCPALEU",
     .log = "tcnyc-pal-eu",

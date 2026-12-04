@@ -1,5 +1,5 @@
 <h1 align="center">
-  <img src="docs/banner.png" alt="True Crime: New York City — Xbox Recomp" width="100%">
+  <img src="docs/banner.png" alt="NYC REEDux — Native Static Recompilation" width="100%">
 </h1>
 
 <p align="center">
@@ -25,7 +25,7 @@
 
 ## What is this?
 
-True Crime: New York City (US NTSC, with experimental European PAL support) — Xbox Recomp is an unofficial native PC port of the original Xbox release. The game is statically recompiled to C++ and runs directly on **Windows (Direct3D 12)** and **Linux (Vulkan)** — no emulator and no Proton.
+**NYC REEDux** is an unofficial native PC port of *True Crime: New York City* (US NTSC, with experimental European PAL support) from the original Xbox release. The game is statically recompiled to C++ and runs directly on **Windows (Direct3D 12)** and **Linux (Vulkan)** — no emulator and no Proton.
 
 The port adds a modern graphics menu, widescreen support, controller and raw mouse input, texture replacement, save durability fixes, and a native Linux/SteamOS build. It was created with [Xbox XBE Recomp](https://github.com/TGP482/XboxXBE-Recomp).
 

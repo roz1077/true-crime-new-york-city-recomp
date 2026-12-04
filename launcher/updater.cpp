@@ -1175,7 +1175,7 @@ bool LaunchPal(const app::GameSource& source) {
     char* argv[] = {exe_arg.data(), skip, option, source_arg.data(), nullptr};
     execv(executable.c_str(), argv);
 #endif
-    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "True Crime NYC", "Could not start the PAL game. Extract the complete release and try again.", nullptr);
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "NYC REEDux", "Could not start the PAL game. Extract the complete release and try again.", nullptr);
     return false;
 }
 
@@ -1215,7 +1215,7 @@ bool LaunchGame(const app::GameSource& source, int instance) {
     }
     if (!started) {
         LogLine("handoff: the game process did not start");
-        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "True Crime NYC",
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "NYC REEDux",
                                  "Could not start the game. Extract the complete release and try again.", nullptr);
     }
     return started;
@@ -1243,7 +1243,7 @@ std::shared_ptr<void> Updater::HoldGameFiles() {
         return lock;
     } catch (const std::exception& failure) {
         LogLine("handoff: game files are unavailable: %s", failure.what());
-        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "True Crime NYC",
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "NYC REEDux",
                                  "The game files are unavailable. Finish any update from the main launcher and try again.", nullptr);
         return {};
     }
@@ -1309,7 +1309,7 @@ std::optional<int> Updater::HandleStartup(std::string_view argument) {
         return std::nullopt;
     } catch (const std::exception& failure) {
         if (!std::getenv("TCNYC_UPDATER_NO_DIALOG"))
-            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "True Crime NYC update", failure.what(), nullptr);
+            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "NYC REEDux update", failure.what(), nullptr);
         return 1;
     }
 }

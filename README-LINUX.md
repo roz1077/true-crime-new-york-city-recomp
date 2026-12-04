@@ -1,4 +1,4 @@
-# True Crime: New York City - native Linux / SteamOS
+# NYC REEDux - native Linux / SteamOS
 
 This is the native SDL3 + Vulkan build. It does not use Proton.
 

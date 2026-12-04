@@ -48,7 +48,7 @@ constexpr ImGuiChildFlags kChildBorder = ImGuiChildFlags_Borders;
 constexpr ImGuiChildFlags kChildBorder = ImGuiChildFlags_Border;
 #endif
 
-constexpr char kTitle[] = "True Crime: New York City";
+constexpr char kTitle[] = "NYC REEDux";
 constexpr unsigned char kBanner[] = {
 #include "launcher_banner.inc"
 };
