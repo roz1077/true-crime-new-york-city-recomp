@@ -891,7 +891,20 @@ X86_FUNC(sub_0013F840) {
 TRACE_HOOK(00138B90, 21)
 TRACE_HOOK(0013ABB0, 22)
 TRACE_HOOK(0013A850, 23)
-TRACE_HOOK(001420A0, 24)
+namespace tcnyc {
+void AdjustShadowGatherRadius(uint32_t ret_addr, float &radius, bool restore);
+} // namespace tcnyc
+X86_EXTERN_FUNC(__imp__sub_001420A0);
+X86_FUNC(sub_001420A0) {
+#if TCNYC_DEV_TOOLS
+    if (Trace()) TraceHit(24, ctx, base);
+#endif
+    const uint32_t ret = X86_MEM32(ctx.esp);
+    float radius = X86_MEMF32(ctx.esp + 8);
+    tcnyc::AdjustShadowGatherRadius(ret, radius, false);
+    X86_MEMF32(ctx.esp + 8) = radius;
+    __imp__sub_001420A0(ctx, base);
+}
 TRACE_HOOK(0014A240, 25)
 TRACE_HOOK(0013CB50, 26)
 namespace tcnyc {

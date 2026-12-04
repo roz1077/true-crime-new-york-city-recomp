@@ -58,6 +58,9 @@ constexpr uint32_t TC_ADDR(uint32_t usa) {
         case 0x00142C90u: return 0x00143380u;
         case 0x00142CEEu: return 0x001433DEu;
         case 0x0014396Fu: return 0x0014405Fu;
+        case 0x00143DC6u: return 0x001444B6u;
+        case 0x00143F29u: return 0x00144619u;
+        case 0x00143FB9u: return 0x001446A9u;
         case 0x00144250u: return 0x00144940u;
         case 0x0014475Au: return 0x00144E4Au;
         case 0x00145350u: return 0x00145A40u;
@@ -174,6 +177,7 @@ constexpr uint32_t TC_ADDR(uint32_t usa) {
         case 0x0036FE80u: return 0x00370740u;
         case 0x00373554u: return 0x00373E24u;
         case 0x0037493Cu: return 0x0037520Cu;
+        case 0x0037BD54u: return 0x0037C624u;
         case 0x0037BE08u: return 0x0037C6D8u;
         case 0x0037BE28u: return 0x0037C6F8u;
         case 0x0037D284u: return 0x0037DB54u;
@@ -215,6 +219,8 @@ constexpr uint32_t TC_ADDR(uint32_t usa) {
         case 0x000828F0u: return 0x00082A80u;
         case 0x00144670u: return 0x00144D60u;  // 0x137C00 return in the instance draw cull
         case 0x00148D10u: return 0x00149400u;  // tile instance walk
+        case 0x00149B20u: return 0x0014A210u;  // building stencil shadow gather return
+        case 0x00149B80u: return 0x0014A270u;  // building stencil shadow frustum cull return
         case 0x0014A73Bu: return 0x0014AE2Bu;  // 0x148D10 return in 0x14A240
         case 0x0014BD60u: return 0x0014C450u;
         case 0x0014C0D0u: return 0x0014C7C0u;
@@ -234,6 +240,8 @@ constexpr uint32_t TC_ADDR(uint32_t usa) {
         case 0x000FCFA0u: return 0x000FD580u;  // GetCurrentScriptActor
         case 0x0016DA10u: return 0x0016E100u;  // PedNav::GetAwayFromRoadDir
         case 0x0021EC00u: return 0x0021F320u;  // Object::GetPos
+        case 0x0013983Eu: return 0x0013A0CEu;  // sub_0021C800 return in scene translucent pass
+        case 0x00139844u: return 0x0013A0D4u;  // sub_001B8720 return in scene translucent pass
         default: return usa;
     }
 }
@@ -656,3 +664,21 @@ constexpr uint32_t TC_ADDR(uint32_t usa) {
 #define __imp__sub_001C73F0 __imp__sub_001C7C50
 #define sub_001D0020 sub_001D0880
 #define __imp__sub_001D0020 __imp__sub_001D0880
+#define sub_00238210 sub_00238820
+#define __imp__sub_00238210 __imp__sub_00238820
+#define sub_000E92B0 sub_000E98B0
+#define __imp__sub_000E92B0 __imp__sub_000E98B0
+#define sub_002168C0 sub_00216FE0
+#define __imp__sub_002168C0 __imp__sub_00216FE0
+#define sub_002169E0 sub_00217100
+#define __imp__sub_002169E0 __imp__sub_00217100
+#define sub_001394D0 sub_00139D60
+#define __imp__sub_001394D0 __imp__sub_00139D60
+#define sub_001B8720 sub_001B8F80
+#define __imp__sub_001B8720 __imp__sub_001B8F80
+#define sub_001547D0 sub_00154EC0
+#define __imp__sub_001547D0 __imp__sub_00154EC0
+#define sub_00139880 sub_0013A110
+#define __imp__sub_00139880 __imp__sub_0013A110
+#define sub_001462B0 sub_001469A0
+#define __imp__sub_001462B0 __imp__sub_001469A0

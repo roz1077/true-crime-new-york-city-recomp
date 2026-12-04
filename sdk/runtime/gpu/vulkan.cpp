@@ -1495,6 +1495,7 @@ private:
     std::vector<IntShadowDraw> int_sh_draws_;
     Target* int_sh_rt_ = nullptr;
     Target* int_sh_ds_ = nullptr;
+    uint64_t int_sh_light_hash_ = 0;
     bool int_sh_flushing_ = false;
     bool EnsureInteriorShadowDepth();
     VkPipeline EnsureInteriorShadowDepthPipe(const PsoKey& k, const Assembled& a);
@@ -7370,6 +7371,14 @@ bool VulkanBackend::CreatePipeline(const PsoKey& k, VkShaderModule vs, VkShaderM
         cb.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
         cb.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
         cb.alphaBlendOp = VK_BLEND_OP_ADD;
+    } else if (k.blend == 3) {
+        cb.blendEnable = VK_TRUE;
+        cb.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+        cb.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        cb.colorBlendOp = VK_BLEND_OP_ADD;
+        cb.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+        cb.dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+        cb.alphaBlendOp = VK_BLEND_OP_ADD;
     } else {
         cb.blendEnable = k.blend != 0;
         cb.srcColorBlendFactor = BlendFactor(k.src, false);
@@ -7554,6 +7563,8 @@ void VulkanBackend::RetireTargetResources(Target* t) {
     }
     if (defer_rt_ == t) defer_rt_ = nullptr;
     if (defer_ds_ == t) defer_ds_ = nullptr;
+    premul_overlays_.erase(t->data);
+    blurred_.erase(t->data);
     const VkImageView old_view = t->view;
     const VkImageView old_resolved_view = t->resolved_view;
     const VkImageView old_sample_view = t->sample_view;
@@ -9684,16 +9695,27 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
     // a.topology is the mapped enum; the guest prim code (2 for a line list) is not it
     const bool thin_prim = a.topology == Topology::Points || a.topology == Topology::Lines;
     const uint8_t ao_roles = ao_mode_ != 0 && scene_sized && !a.pretransformed && scene_view
-                                 ? AoRoles(s, samples_colour_rt(), thin_prim)
+                                 ? AoRoles(s, samples_colour_rt(), thin_prim, prim == 8)
                                  : 0;
     // Interior projective shadow receiver: fixed-function subtractive projection of the 256x256
     // dynamic silhouette target onto main-scene geometry (parity with d3d12.cpp).
-    const bool int_shadow_draw = !int_sh_flushing_ && rt && ds && !a.pretransformed && rt->gw == width_ &&
-                                 rt->gh == height_ && prog && !s.ps && (info[0].flags & kTexTarget) &&
-                                 !info[0].shadow && descs[0].width == 256 && descs[0].height == 256 &&
-                                 SimpleState(s, kMBlendEnable) && SimpleState(s, kMBlendOp) == 0x800B &&
-                                 !SimpleState(s, kMZWriteEnable) && s.rs[kRsZEnable];
-    if (!int_sh_draws_.empty() && !int_shadow_draw && (rt != int_sh_rt_ || a.pretransformed)) {
+    static const bool int_shadow_depth_enabled = [] {
+        const char* e = DevEnv("TCNYC_INT_SHADOW_DEPTH");
+        return !(e && e[0] == '0' && e[1] == '\0');
+    }();
+    const bool int_shadow_draw = int_shadow_depth_enabled && !int_sh_flushing_ && rt && ds && !a.pretransformed &&
+                                 rt->gw == width_ && rt->gh == height_ && prog && !s.ps &&
+                                 (info[0].flags & kTexTarget) && !info[0].shadow && descs[0].width == 256 &&
+                                 descs[0].height == 256 && SimpleState(s, kMBlendEnable) &&
+                                 SimpleState(s, kMBlendOp) == 0x800B && !SimpleState(s, kMZWriteEnable) &&
+                                 s.rs[kRsZEnable];
+    uint64_t int_sh_light_hash = 0;
+    if (int_shadow_draw) {
+        int_sh_light_hash = Hash(&s.vsc[162], 4 * sizeof(s.vsc[0]), Hash(&s.vsc[180], sizeof(s.vsc[0]), s.textures[0]));
+    }
+    if (!int_sh_draws_.empty() &&
+        ((!int_shadow_draw && (rt != int_sh_rt_ || a.pretransformed)) ||
+         (int_shadow_draw && (rt != int_sh_rt_ || int_sh_light_hash != int_sh_light_hash_)))) {
         FlushInteriorShadows();
         BindTargets(s, rt, ds);
         if (!pass_) return;
@@ -9837,9 +9859,16 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
         k.blend = 2;
         k.src = k.dst = k.op = 0;
         premul_overlays_.insert(rt->data);
-    } else if (!k.blend && rt && a.topology == Topology::Triangles && !real_atest && !s.textures[0]) {
+    } else if (!k.blend && rt && a.pretransformed && a.topology == Topology::Triangles && !real_atest &&
+               !s.textures[0]) {
         premul_overlays_.erase(rt->data);
-        blurred_.erase(rt->data);
+    } else if (k.blend == 1 && k.src == 0x302u && k.dst == 0x303u && rt && !ds && a.pretransformed &&
+               !s.textures[0] && rt->gw == 256 && rt->gh == 256 &&
+               (blurred_.count(rt->data) || shadow_maps_.count(rt->data))) {
+        // Clearing the 256x256 projected shadow target with 0xFF000000 + SRC_ALPHA/INV_SRC_ALPHA
+        // writes alpha=1.0, which road shaders interpret as 100% shadowed and mask out streetlamp pools.
+        k.blend = 3;
+        k.src = k.dst = k.op = 0;
     }
     const uint32_t cw = SimpleState(s, kMColorWriteEnable);
     k.wmask = ((cw >> 16) & 1) | ((cw >> 8) & 1) << 1 | (cw & 1) << 2 | ((cw >> 24) & 1) << 3;
@@ -9847,6 +9876,11 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
     if (k.zen) {
         k.zwrite = SimpleState(s, kMZWriteEnable) != 0;
         k.zfunc = SimpleState(s, kMZFunc);
+    }
+    static const bool smoke_alpha_mask = !(DevEnv("TCNYC_SMOKE_ALPHA_MASK") && DevEnv("TCNYC_SMOKE_ALPHA_MASK")[0] == '0');
+    if (smoke_alpha_mask && rt && rt->gw == width_ && rt->gh == height_ && !a.pretransformed && k.blend == 1 &&
+        !k.zwrite && k.wmask == 0xFu && k.src == 0x302u && (k.dst == 0x303u || k.dst == 0x1u)) {
+        k.wmask &= ~8u;
     }
     k.sten = ds && depth_has_stencil_ && s.rs[kRsStencilEnable] != 0;
     if (k.sten) {
@@ -10328,6 +10362,7 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
         if (int_sh_draws_.size() == 1) {
             int_sh_rt_ = rt;
             int_sh_ds_ = ds;
+            int_sh_light_hash_ = int_sh_light_hash;
         }
         laps.Stop();
         return;

@@ -994,6 +994,7 @@ struct DrawTextures {
     float wide_rt_scale[4] = {}; // destination RT host/guest scale for adaptive sub-rect shrink widening
     float soft[4] = {};         // a shadow image read by the scene: console texels between softening taps, 0 none
     bool shadow_border[4] = {}; // a blurred shadow image read by the scene: sample black outside [0, 1] instead of clamping
+    bool point_clamp[4] = {};   // override stage sampler to point-clamp (e.g. interior shadow depth map)
 };
 
 // what the last draw set on the command list, so the next one sets only what differs; anything else that sets them
@@ -1540,6 +1541,7 @@ private:
     std::vector<IntShadowDraw> int_sh_draws_;
     Target* int_sh_rt_ = nullptr;
     Target* int_sh_ds_ = nullptr;
+    uint64_t int_sh_light_hash_ = 0;
     bool int_sh_flushing_ = false;
     bool EnsureInteriorShadowDepth();
     ID3D12PipelineState* EnsureInteriorShadowDepthPso(const PsoKey& k, const Assembled& a);
@@ -2848,6 +2850,8 @@ void D3D12Backend::ReleaseTarget(std::unordered_map<uint64_t, Target>::iterator 
     if (motion_rt_ == &it->second) motion_rt_ = nullptr;
     last_scene_rt_ = nullptr;  // the one-entry scene_depth_ cache may name it
     if (bound_rt_ == &it->second || bound_ds_ == &it->second) bound_rt_ = bound_ds_ = nullptr;
+    premul_overlays_.erase(it->second.data);
+    blurred_.erase(it->second.data);
     if (park && !ext_) {
         // keeps its resource and view: still valid for commands already recorded against it
         if (spare_targets_.size() >= kMaxSpareTargets) DropSpareTargets(false);
@@ -3890,6 +3894,14 @@ void D3D12Backend::FillPipelineDesc(const PsoKey& k, ID3DBlob* vs, ID3DBlob* ps,
         b.BlendOp = D3D12_BLEND_OP_ADD;
         b.SrcBlendAlpha = D3D12_BLEND_ONE;
         b.DestBlendAlpha = D3D12_BLEND_INV_SRC_ALPHA;
+        b.BlendOpAlpha = D3D12_BLEND_OP_ADD;
+    } else if (k.blend == 3) {
+        b.BlendEnable = TRUE;
+        b.SrcBlend = D3D12_BLEND_SRC_ALPHA;
+        b.DestBlend = D3D12_BLEND_INV_SRC_ALPHA;
+        b.BlendOp = D3D12_BLEND_OP_ADD;
+        b.SrcBlendAlpha = D3D12_BLEND_ZERO;
+        b.DestBlendAlpha = D3D12_BLEND_ZERO;
         b.BlendOpAlpha = D3D12_BLEND_OP_ADD;
     } else {
         b.BlendEnable = k.blend != 0;
@@ -5425,6 +5437,15 @@ constexpr uint32_t kTaddressClamp = 3;
 
 D3D12_SAMPLER_DESC StageSampler(const State& s, int i, const DrawTextures& stages, bool clamp, uint32_t aniso) {
     D3D12_SAMPLER_DESC sd = {};
+    if (stages.point_clamp[i]) {
+        sd.Filter = D3D12_FILTER_MIN_MAG_MIP_POINT;
+        sd.AddressU = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+        sd.AddressV = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+        sd.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+        sd.MaxAnisotropy = 1;
+        sd.MaxLOD = D3D12_FLOAT32_MAX;
+        return sd;
+    }
     const auto& t = s.tss[size_t(i)];
     uint32_t mag = t[kTssMagFilter];
     uint32_t min = t[kTssMinFilter];
@@ -5712,9 +5733,16 @@ void D3D12Backend::BuildPipelineKey(const State& s, const Assembled& a, uint64_t
         k.blend = 2;
         k.src = k.dst = k.op = 0;
         premul_overlays_.insert(bound_rt_->data);
-    } else if (!k.blend && bound_rt_ && a.topology == Topology::Triangles && !real_atest && !s.textures[0]) {
+    } else if (!k.blend && bound_rt_ && a.pretransformed && a.topology == Topology::Triangles && !real_atest &&
+               !s.textures[0]) {
         premul_overlays_.erase(bound_rt_->data);
-        blurred_.erase(bound_rt_->data);
+    } else if (k.blend == 1 && k.src == 0x302u && k.dst == 0x303u && bound_rt_ && !bound_ds_ && a.pretransformed &&
+               !s.textures[0] && bound_rt_->gw == 256 && bound_rt_->gh == 256 &&
+               (blurred_.count(bound_rt_->data) || shadow_maps_.count(bound_rt_->data))) {
+        // Clearing the 256x256 projected shadow target with 0xFF000000 + SRC_ALPHA/INV_SRC_ALPHA
+        // writes alpha=1.0, which road shaders interpret as 100% shadowed and mask out streetlamp pools.
+        k.blend = 3;
+        k.src = k.dst = k.op = 0;
     }
     k.motion = bound_rt_ && bound_motion_ ? kMotionBound : 0;
     if (k.motion && motion_format_ == kMotionReactiveFormat) k.motion |= kMotionReactiveFormatBit;
@@ -5724,6 +5752,11 @@ void D3D12Backend::BuildPipelineKey(const State& s, const Assembled& a, uint64_t
             (Cmp(SimpleState(s, kMAlphaFunc)) == D3D12_COMPARISON_FUNC_GREATER ||
              Cmp(SimpleState(s, kMAlphaFunc)) == D3D12_COMPARISON_FUNC_GREATER_EQUAL);
     if (k.has_ds) KeyDepthStencil(s, a, k);
+    static const bool smoke_alpha_mask = !(DevEnv("TCNYC_SMOKE_ALPHA_MASK") && DevEnv("TCNYC_SMOKE_ALPHA_MASK")[0] == '0');
+    if (smoke_alpha_mask && bound_rt_ && bound_rt_->gw == guest_w_ && bound_rt_->gh == guest_h_ && !a.pretransformed &&
+        k.blend == 1 && !k.zwrite && k.wmask == 0xFu && k.src == 0x302u && (k.dst == 0x303u || k.dst == 0x1u)) {
+        k.wmask &= ~8u;
+    }
     KeyRasterizer(s, a, k);
 }
 
@@ -6734,13 +6767,23 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t 
     // Interior projective shadow receiver: fixed-function subtractive projection of the 256x256
     // dynamic silhouette target onto main-scene geometry. Queue these so we can first build a
     // light-space depth map of all interior walls/floors and reject wall-to-wall bleed-through.
-    const bool int_shadow_draw = !int_sh_flushing_ && bound_rt_ && bound_ds_ && bound_ds_->res && !a.pretransformed &&
-                                 bound_rt_->gw == guest_w_ && bound_rt_->gh == guest_h_ && sh.prog && !s.ps &&
-                                 stages.rt[0] && !stages.info[0].shadow && stages.desc[0] &&
+    static const bool int_shadow_depth_enabled = [] {
+        const char* e = DevEnv("TCNYC_INT_SHADOW_DEPTH");
+        return !(e && e[0] == '0' && e[1] == '\0');
+    }();
+    const bool int_shadow_draw = int_shadow_depth_enabled && !int_sh_flushing_ && bound_rt_ && bound_ds_ && bound_ds_->res &&
+                                 !a.pretransformed && bound_rt_->gw == guest_w_ && bound_rt_->gh == guest_h_ &&
+                                 sh.prog && !s.ps && stages.rt[0] && !stages.info[0].shadow && stages.desc[0] &&
                                  stages.desc[0]->width == 256 && stages.desc[0]->height == 256 &&
                                  SimpleState(s, kMBlendEnable) && SimpleState(s, kMBlendOp) == 0x800B &&
                                  !SimpleState(s, kMZWriteEnable) && s.rs[kRsZEnable];
-    if (!int_sh_draws_.empty() && !int_shadow_draw && (bound_rt_ != int_sh_rt_ || a.pretransformed)) {
+    uint64_t int_sh_light_hash = 0;
+    if (int_shadow_draw) {
+        int_sh_light_hash = Hash(&s.vsc[162], 4 * sizeof(s.vsc[0]), Hash(&s.vsc[180], sizeof(s.vsc[0]), s.textures[0]));
+    }
+    if (!int_sh_draws_.empty() &&
+        ((!int_shadow_draw && (bound_rt_ != int_sh_rt_ || a.pretransformed)) ||
+         (int_shadow_draw && (bound_rt_ != int_sh_rt_ || int_sh_light_hash != int_sh_light_hash_)))) {
         FlushInteriorShadows();
         if (!BindTargets(s)) return;
     }
@@ -6776,7 +6819,7 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t 
     const bool thin_prim = a.topology == Topology::Points || a.topology == Topology::Lines;
     uint8_t ao_roles = render_.ao != 0 && bound_rt_ && bound_ds_ && bound_ds_->res && !a.pretransformed &&
                                      scene_view && bound_ds_->w == bound_rt_->w && bound_ds_->h == bound_rt_->h
-                                 ? AoRoles(s, samples_colour_rt(), thin_prim)
+                                 ? AoRoles(s, samples_colour_rt(), thin_prim, prim == 8)
                                  : 0;
     const bool opaque = (ao_roles & kAoDepth) != 0;  // recorded into the AO depth prepass
     const bool world = (ao_roles & (kAoDepth | kAoColour)) != 0;  // not an effect or the HUD
@@ -7092,6 +7135,7 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t 
         stages.sv[1].ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
         stages.sv[1].Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
         stages.sv[1].Texture2D.MipLevels = 1;
+        stages.point_clamp[1] = true;
         {
             PerfScope perf_consts{g_perf.consts};
             if (!UploadConstants(s, sh, k, stages, size, c)) return;
@@ -7132,6 +7176,7 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t 
         if (int_sh_draws_.empty()) {
             int_sh_rt_ = bound_rt_;
             int_sh_ds_ = bound_ds_;
+            int_sh_light_hash_ = int_sh_light_hash;
         }
         int_sh_draws_.push_back(d);
         return;

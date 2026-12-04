@@ -726,8 +726,8 @@ PixelKey MakePixelKey(const State& s, const TexInfo tex[4]) {
         // shadows on surfaces facing away from the sun (back-projection high up on walls).
         static const bool clip_projected_shadows = DevEnv("TCNYC_CLIP_PROJECTED_SHADOWS") != nullptr;
         static const bool shadow_backproj_fix = [] {
-            const char* e = std::getenv("TCNYC_SHADOW_BACKPROJ_FIX");
-            return !(e && e[0] == '0' && e[1] == '\0');
+            const char* e = DevEnv("TCNYC_SHADOW_BACKPROJ_FIX");
+            return e && e[0] == '1' && e[1] == '\0';
         }();
         const TexInfo& shadow = k.tex[2];
         const uint32_t count = k.count & 0xFF;
@@ -890,7 +890,7 @@ std::string VertexProgramHlsl(const std::vector<uint32_t>& prog, uint16_t regs, 
         s += "        prevPos = oPos;\n    }\n";
     }
     if ((regs & 2) && s.find("oB0.") == std::string::npos)
-        s += "    oB0.x = saturate(dot(i.v1.xyz, c[180].xyz));\n";
+        s += "    oB0.x = (dot(i.v1.xyz, i.v1.xyz) > 0.01 && dot(c[180].xyz, c[180].xyz) > 0.01) ? saturate(dot(i.v1.xyz, c[180].xyz)) : 1.0;\n";
     s += kVsEpilogue;
     return s;
 }
@@ -906,7 +906,7 @@ std::string InteriorShadowDepthVsHlsl(uint16_t regs, uint64_t decode, bool vulka
              ? "    o.pos = float4(2.0 * tc.x - tc.w, 2.0 * tc.y - tc.w, tc.z * spread[1].x + tc.w * spread[1].y, tc.w);\n"
              : "    o.pos = float4(2.0 * tc.x - tc.w, tc.w - 2.0 * tc.y, tc.z * spread[1].x + tc.w * spread[1].y, tc.w);\n";
     if (regs & 2)
-        s += "    o.b0 = float4(saturate(dot(i.v1.xyz, c[180].xyz)), 0, 0, 1);\n";
+        s += "    o.b0 = float4((dot(i.v1.xyz, i.v1.xyz) > 0.01 && dot(c[180].xyz, c[180].xyz) > 0.01) ? saturate(dot(i.v1.xyz, c[180].xyz)) : 1.0, 0, 0, 1);\n";
     else
         s += "    o.b0 = float4(1, 0, 0, 1);\n";
     s += "    o.zclip = float2(1, 1);\n"

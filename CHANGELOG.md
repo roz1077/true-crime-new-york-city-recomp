@@ -1,33 +1,62 @@
 # Changelog
 
-## 0.9.2.6.2 - Beta 6.2 (2026-12-02)
+## 0.9.2.6.5 - Beta 6.5 (2026-12-04)
 
-- **Curb-parked cars use the neighborhood's traffic models.** Parked cars were always the same Crownwig sedan. They
-  now pick among the civilian cars resident in the current neighborhood, with lower weights for Crownwigs, delivery
-  vans and utility pickups and no motorcycles, taxis, police/emergency vehicles, buses, limos or large trucks. The
-  vehicle pool can hold up to 8 rotating models while leaving three of its 16 slots free, and cars with SelectionID
-  body parts (such as the Blitzer's roof and rear deck) are built complete while parked and keep those parts when
-  you get in.
-- **Object detail now reaches parked cars.** High, Very high and Maximum keep parked cars at full detail as far as
-  moving traffic. Maximum is now a finite `6x` range instead of drawing every object at full detail at any distance,
-  which also fixes incomplete LOD 0 parked-car bodies at Maximum. `XBE_VANILLA_PARKED_CARS=1` restores the original
-  parked-car selection, pool budget and LOD behaviour in developer builds.
-- **Up to 128 custom songs in the Music Player.** The sixth **CUSTOM MUSIC** tab now holds 128 songs instead of 35.
-  Custom ratings are kept host-side, the car radio shuffle picks from both the original 93 songs and all custom
-  songs, and song titles and bands appear correctly in the player and the now-playing popup. Leftover custom song
-  slots from older saves are migrated and cleared so the radio only sees the current list.
-- **Optional HUD toggle for screenshots.** Bind **Toggle HUD (screenshots)** on the launcher's Controls tab or in
-  the F10 Controls page. It hides the gameplay HUD while leaving the pause, frontend and F10 menus visible; the
-  binding is saved as `toggle_hud`.
+### Streets, Vehicles & Gameplay
+
+- **Neighborhood-varied curb-parked cars.** Parked cars now pick from the civilian cars resident in the current
+  neighborhood instead of always spawning the same Crownwig sedan (with lower weights for Crownwigs, delivery vans and
+  utility pickups, and excluding motorcycles, taxis, police/emergency vehicles, buses, limos and large trucks).
+- **Parked-car pool budget headroom.** The vehicle pool can hold up to 8 rotating models while reserving 3 of its 16
+  slots so moving traffic keeps spawning.
+- **Complete parked-car body parts.** Cars with SelectionID body parts (such as the Blitzer's roof and rear deck) now
+  spawn complete while parked and keep those parts when you get in.
+- **Object detail reaches parked cars.** High, Very high and Maximum object detail now keep parked cars at full detail
+  as far as moving traffic.
+- **Finite `6x` Maximum object detail.** Maximum now uses a finite `6x` range instead of drawing every object at full
+  detail at any distance, fixing incomplete LOD 0 parked-car bodies. (`XBE_VANILLA_PARKED_CARS=1` restores original
+  parked-car selection, pool budget and LOD behaviour in developer builds.)
+- **Improved shooting enemies inside vehicles.** Local-player bullets now bypass the 2-per-tick global bullet raycast
+  cap, unmask seated occupant subtrees in `sub_002169E0` so direct bone hits report the occupant rather than the parent
+  vehicle, and use a tight `0.22 m` window-height fallback (with downward-shot cabin support) plus a `World::Raycast`
+  retry so shots through windshields and windows connect reliably while door, hood, trunk, roof and tire shots stay on
+  the vehicle.
+
+### Audio & Controls
+
+- **Up to 128 custom songs in the Music Player.** The sixth **CUSTOM MUSIC** tab now holds 128 songs instead of 35,
+  with host-side ratings, car-radio shuffle across both the original 93 songs and all custom songs, and proper band and
+  title display in the player and now-playing popup.
+- **Legacy custom-song save migration.** Leftover 35-slot custom song entries from older saves are automatically
+  migrated and cleared so the car radio only selects valid tracks.
+- **Optional HUD toggle for screenshots.** Bind **Toggle HUD (screenshots)** on the launcher's Controls tab or in the
+  F10 Controls page to hide the gameplay HUD while leaving pause, frontend and F10 menus visible (`toggle_hud`).
+
+### Shadows & Lighting (D3D12 & Vulkan)
+
+- **Building shadows stay visible behind the camera.** Expanded the building stencil-shadow gather radius (`+90 m`) and
+  kept shadow casters active when the camera faces away from a building (`sub_001394D0`).
+- **Streetlamp light-pool flicker fix.** Fixed `256×256` shadow-map clear quads writing `alpha = 1.0` into the shadow
+  mask target, which previously caused road and sidewalk streetlamp light pools to flicker on and off.
+- **Interior & dynamic shadow stability fixes.** Fixed shadow-target `blurred_` / `premul_overlays_` tracking, interior
+  shadow depth light-change flushes, D3D12 slot-1 point-clamp sampling, and zero-normal/light guards on shadow
+  projection.
+
+### Reflections, Smoke & UI (D3D12 & Vulkan)
+
+- **Wet-road & blurred planar reflection flicker fix.** Suspended stale 3D reflection depth buffer re-attachment during
+  the 2D reflection blur pass (`sub_0005E4C0`) so blurred reflections no longer clip out or flicker by camera angle
+  and position. Dry-road sheen stays at `0.28` (`TCNYC_ROAD_SHEEN` supports up to `6.0`).
+- **Smoke translucency / under-map bleed fix.** Cleared the alpha write mask on 3D translucent scene-RT particle draws
+  and excluded translucent billboards from GTAO so smoke no longer makes background geometry translucent.
+- **3D crosshair renders over smoke and fire.** Deferred the 3D crosshair render bucket (`0`) until after the particle
+  pass (`sub_00139880`) so the aiming reticle always draws cleanly on top of smoke and flames.
 - **Ultrawide radio text fix.** Sliding car-radio track and station popups and other free-floating top-band text no
   longer split at the ultrawide left cutoff.
-- **Fixed wet-road and blurred planar reflections flickering by camera angle/position.** During the 2D reflection
-  blur pass (`sub_0005E4C0`), re-binding the `256×256` reflection target re-attached the stale 3D reflection depth
-  buffer without Z-testing disabled, causing reflected geometry depth to clip out the blurred reflection quad.
-  Depth re-attachment is now suspended during `sub_0005E4C0`. The dry-road sheen default stays at `0.28` (values
-  above the dry-road range select the wet reflection path and can leave dry asphalt dark), and `TCNYC_ROAD_SHEEN`
-  accepts values up to `6.0`.
-- The fixes apply to the US disc and both European PAL discs.
+
+### Region Support
+
+- **NTSC, PAL & PAL-EU parity.** All fixes and features apply to the US NTSC disc and both European PAL discs.
 
 ## 0.9.2.6.1 - Beta 6.1 (2026-12-02)
 

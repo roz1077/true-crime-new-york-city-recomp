@@ -7,14 +7,14 @@
 </p>
 
 <p align="center">
-  <a href="../../releases/tag/v0.9.2-beta.6.2"><img alt="Beta 6.2 release" height="20" src="https://img.shields.io/badge/release-v0.9.2--beta.6.2-blue"></a>
+  <a href="../../releases/tag/v0.9.2-beta.6.5"><img alt="Beta 6.5 release" height="20" src="https://img.shields.io/badge/release-v0.9.2--beta.6.5-blue"></a>
   <img alt="Windows and Linux" height="20" src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-2ea44f">
   <a href="LICENSE"><img alt="MIT license" height="20" src="https://img.shields.io/badge/license-MIT-green"></a>
   <img alt="Beta" height="20" src="https://img.shields.io/badge/status-beta-orange">
 </p>
 
 <p align="center">
-  <a href="../../releases/tag/v0.9.2-beta.6.2"><strong>Download</strong></a> ·
+  <a href="../../releases/tag/v0.9.2-beta.6.5"><strong>Download</strong></a> ·
   <a href="README-LINUX.md">Linux / SteamOS guide</a> ·
   <a href="#building-from-source">Build from source</a> ·
   <a href="../../issues">Report an issue</a>
@@ -33,7 +33,7 @@ The port adds a modern graphics menu, widescreen support, controller and raw mou
 
 | | Windows | Linux / SteamOS |
 |---|---|---|
-| **Download** | [TrueCrimeNYC.zip](../../releases/tag/v0.9.2-beta.6.2) | [TrueCrimeNYC-linux-x86_64.tar.gz](../../releases/tag/v0.9.2-beta.6.2) |
+| **Download** | [TrueCrimeNYC.zip](../../releases/tag/v0.9.2-beta.6.5) | [TrueCrimeNYC-linux-x86_64.tar.gz](../../releases/tag/v0.9.2-beta.6.5) |
 | **Install** | Extract, then put your game files in `assets/` | Extract, then put your game files in `assets/` |
 | **Run** | `TrueCrimeNYC.exe` | `./TrueCrimeNYC` |
 | **Renderer** | Direct3D 12 (default) or Vulkan (`TCNYC_RENDERER=vulkan`) | Vulkan (leave Proton **off** in Steam) |
@@ -70,8 +70,9 @@ The port adds a modern graphics menu, widescreen support, controller and raw mou
 - **Voice-volume 0 phone-call fix** — phone calls still start (silently) when voice volume is 0, so informant missions and precinct-cleanup messages are not lost.
 - **Human Cargo fix** — the button prompt to push the boss off the cargo container no longer has game-breaking timing, so the mission can be finished reliably.
 - **Keyboard driving** — full steering stays available while accelerating.
-- **Visual & shadow fixes** — PS2-style live car-body and dry-road reflections with stable wet-road blur, host-side interior shadow wall occlusion (eliminating shadow bleed-through across partition walls on D3D12 and Vulkan), outdoor NPC wall back-projection fix, optional **Stabilize night shadows** toggle, full dojo mirror reflections, road marking/decal fixes, no ghost copy or dark band from glow along the frame's edges, building windows show their lit interiors as on the Xbox, and no white flashes in the intro cutscene.
-- **Quality of life** — 30/60 FPS limiter, saves written safely at shutdown, Unicode and long-path support, and controllers that can be unplugged and plugged back in at any time.
+- **Vehicle combat fix** — shooting enemies through car and truck windshields or windows now resolves hits cleanly to the seated occupants (bypassing the 2-per-tick bullet raycast cap) while keeping door, hood, trunk, roof and tire shots on the vehicle.
+- **Visual & shadow fixes** — PS2-style live car-body and dry-road reflections with stable wet-road blur, building shadows staying visible behind the camera, non-flickering streetlamp light pools, host-side interior shadow wall occlusion (eliminating shadow bleed-through across partition walls on D3D12 and Vulkan), outdoor NPC wall back-projection fix, optional **Stabilize night shadows** toggle, smoke no longer turning background geometry translucent or drawing over the 3D crosshair, full dojo mirror reflections, road marking/decal fixes, no ghost copy or dark band from glow along the frame's edges, building windows show their lit interiors as on the Xbox, and no white flashes in the intro cutscene.
+- **Quality of life** — 30/60 FPS limiter, optional **Toggle HUD (screenshots)** keybind, saves written safely at shutdown, Unicode and long-path support, and controllers that can be unplugged and plugged back in at any time.
 
 ## Graphics menu
 

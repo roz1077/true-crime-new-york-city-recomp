@@ -22,6 +22,7 @@
 #include "gpu/backend.h"
 
 #include "kernel/kernel.h"
+#include "kernel/memory.h"
 #include "level_generation.h"
 #include "xdk/hle.h"
 
@@ -33,6 +34,7 @@ constexpr int kHoldNone = 300;            // frames (5 s at 60 fps)
 constexpr float kSceneJump = 40.0f;       // world units in one frame: a load, door, or teleport, not movement
 constexpr float kMaxLampDistance = 60.0f; // beyond this, a point lamp belongs to another area and must not be held
 constexpr float kMaxFitBasis = 50.0f;     // clean projector basis is ~1-25; ground-level explosion (~84) and radial-spoke (>1000) fits blow up
+constexpr float kStencilShadowBackExpand = 90.0f; // extra radius for building stencil shadow volume gather behind camera
 
 struct Light {
     uint8_t vec[16];
@@ -95,6 +97,14 @@ float CameraDistance(uint8_t *base, uint32_t scene, const Light &lamp) {
 int g_away_frames = 0, g_none_frames = 0;
 int g_fit = -1;  // the last fit of the shadow to the view: -1 not reached, 0 failed, 1 done
 float g_fit_basis_max = 0;
+
+bool ShadowCullFixEnabled() {
+    static const bool enabled = [] {
+        const char *e = DevEnv("TCNYC_SHADOW_CULL_FIX");
+        return !(e && e[0] == '0' && e[1] == '\0');
+    }();
+    return enabled;
+}
 
 bool Tracing() {
     static const bool on = DevEnv("TCNYC_TRACE_SHADOW") != nullptr;
@@ -329,6 +339,38 @@ X86_FUNC(sub_00143650) {
     }
     if (g_fit == 0 && g_have_lamp && SameLight(g_lamp, now)) g_have_lamp = false;
     Trace(base, self, now, use_committed ? g_committed : now);
+}
+
+namespace tcnyc {
+
+void AdjustShadowGatherRadius(uint32_t ret_addr, float &radius, bool restore) {
+    static thread_local float saved_radius = 0.0f;
+    static thread_local bool modified = false;
+    if (!restore) {
+        modified = false;
+        if (ShadowCullFixEnabled() && ret_addr == TC_ADDR(0x00149B20u)) {
+            saved_radius = radius;
+            radius += kStencilShadowBackExpand;
+            modified = true;
+        }
+    } else if (modified) {
+        radius = saved_radius;
+        modified = false;
+    }
+}
+
+} // namespace tcnyc
+
+X86_EXTERN_FUNC(__imp__sub_001394D0);
+X86_FUNC(sub_001394D0) {
+    // 0x149B80: building stencil shadow volume frustum cull against the view frustum.
+    // A tall building behind the camera still casts long stencil shadow volumes into view.
+    if (ShadowCullFixEnabled() && X86_MEM32(ctx.esp) == TC_ADDR(0x00149B80u)) {
+        ctx.eax = (ctx.eax & 0xFFFFFF00u) | 1u;
+        ctx.esp += 12u;  // ret 0x08 + return address
+        return;
+    }
+    __imp__sub_001394D0(ctx, base);
 }
 
 X86_EXTERN_FUNC(__imp__sub_0025F100);

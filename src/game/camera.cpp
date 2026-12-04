@@ -28,6 +28,7 @@
 #include "core/log.h"
 #include "gpu/backend.h"
 #include "kernel/kernel.h"
+#include "kernel/memory.h"
 #include "xdk/d3d8.h"
 #include "xdk/hle.h"
 void DrawRingInDistantPass(uint8_t *base, X86Context &ctx);  // city_stream.cpp
@@ -143,15 +144,64 @@ X86_FUNC(sub_002453C0) {
     __imp__sub_002453C0(ctx, base);
 }
 
+struct DeferredBucket0 {
+    bool active = false;
+    uint32_t this_ptr = 0;
+    uint32_t renderer = 0;
+};
+thread_local DeferredBucket0 g_deferred_bucket0{};
+
+bool CrosshairOverSmokeEnabled() {
+    static const bool enabled = [] {
+        const char *e = DevEnv("TCNYC_CROSSHAIR_OVER_SMOKE");
+        return !(e && e[0] == '0' && e[1] == '\0');
+    }();
+    return enabled;
+}
+
 // The sun: two additive quads about 745 units out, drawn through 0x21C800 from 0x144755 and 0x15002F with
 // no depth write, so whatever is drawn nearer hides them. The seam fix above pushes the distant city 32 times
 // further back in depth, which put it behind the sun, and the sun showed through the far buildings. With the
 // fix on, the sun gets the same scale, so the two keep the console's order.
+//
+// In the main translucent pass (0x139839 -> 0x21C800(0, 0xFF)), bucket 0 (the 3D crosshair and foreground
+// overlays) normally runs before 0x13983F -> 0x1B8720 draws smoke/fire particles, letting smoke blend over
+// the crosshair. Deferring bucket 0 until right after 0x1B8720 completes draws the crosshair on top of smoke.
+// TCNYC_CROSSHAIR_OVER_SMOKE=0 restores original ordering.
 X86_EXTERN_FUNC(__imp__sub_0021C800);
 X86_FUNC(sub_0021C800) {
     constexpr uint32_t kSunReturns[] = {TC_ADDR(0x0014475A), TC_ADDR(0x00150034)};
+    constexpr uint32_t kSceneTranslucentReturn = TC_ADDR(0x0013983Eu);
     const uint32_t caller = X86_MEM32(ctx.esp);
     if (std::ranges::find(kSunReturns, caller) == std::end(kSunReturns)) {
+        const uint32_t this_ptr = ctx.ecx;
+        if (CrosshairOverSmokeEnabled() && caller == kSceneTranslucentReturn && this_ptr &&
+            mem::IsCommitted(ctx.esp + 12u) && mem::IsCommitted(this_ptr) && mem::IsCommitted(this_ptr + 0x400u)) {
+            const uint32_t renderer = X86_MEM32(ctx.esp + 4u);
+            const uint32_t min_bucket = X86_MEM32(ctx.esp + 8u);
+            const uint32_t max_bucket = X86_MEM32(ctx.esp + 12u);
+            if (min_bucket == 0u && max_bucket == 0xFFu && X86_MEM32(this_ptr) != 0u) {
+                const X86Context saved = ctx;
+
+                // Draw buckets 0xFF..1 now; hold bucket 0 (crosshair) until 0x1B8720 finishes drawing smoke/fire.
+                X86_PUSH32(0xFFu);
+                X86_PUSH32(1u);
+                X86_PUSH32(renderer);
+                X86_PUSH32(0u);
+                ctx.ecx = this_ptr;
+                __imp__sub_0021C800(ctx, base);
+
+                g_deferred_bucket0 = {true, this_ptr, renderer};
+
+                ctx.ebx = saved.ebx;
+                ctx.esi = saved.esi;
+                ctx.edi = saved.edi;
+                ctx.ebp = saved.ebp;
+                ctx.eax = 0u;
+                ctx.esp = saved.esp + 16u;
+                return;
+            }
+        }
         __imp__sub_0021C800(ctx, base);
         return;
     }
@@ -170,6 +220,25 @@ X86_FUNC(sub_0021C800) {
         std::lock_guard lock(d3d::Lock());
         d3d::State().program_depth_scale = previous;
     }
+}
+
+X86_EXTERN_FUNC(__imp__sub_00139880);
+X86_FUNC(sub_00139880) {
+    __imp__sub_00139880(ctx, base);
+    if (!g_deferred_bucket0.active) return;
+
+    const DeferredBucket0 deferred = g_deferred_bucket0;
+    g_deferred_bucket0.active = false;
+
+    const X86Context saved = ctx;
+    X86_PUSH32(0u);
+    X86_PUSH32(0u);
+    X86_PUSH32(deferred.renderer);
+    X86_PUSH32(0u);
+    ctx.ecx = deferred.this_ptr;
+    __imp__sub_0021C800(ctx, base);
+    X86_MEM32(deferred.this_ptr + 0x400u) = 0u;
+    ctx = saved;
 }
 
 // The distant city's skyline: a strip of building cut-outs drawn by 0x13C390 from 0x13F2BB (and, while

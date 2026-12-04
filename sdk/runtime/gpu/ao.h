@@ -96,7 +96,7 @@ inline const float kAoRadius = AoEnvFloat("TCNYC_AO_RADIUS", 0.75f);
 // dark line on the wall that flickers while moving. They still receive AO, but do not feed the depth
 // prepass. (A one- or two-pixel triangle edge is the same case and is handled by the kernel's
 // isolated-depth-sample test.)
-inline uint8_t AoRoles(const State& s, bool samples_colour_rt, bool thin = false) {
+inline uint8_t AoRoles(const State& s, bool samples_colour_rt, bool thin = false, bool billboard = false) {
     constexpr uint32_t kZero = 0, kOne = 1, kSrcAlpha = 0x302, kInvSrcAlpha = 0x303, kOpAdd = 0x8006;
     if (!s.rs[kRsZEnable]) return 0;
     if (samples_colour_rt) return 0;  // water, mirrors: sampling a colour target
@@ -109,6 +109,7 @@ inline uint8_t AoRoles(const State& s, bool samples_colour_rt, bool thin = false
     }
     if (!solid && !alpha) return 0;  // an effect
     const bool zwrite = SimpleState(s, kMZWriteEnable) != 0;
+    if (billboard && !zwrite && alpha) return 0;  // smoke/particle billboards must not darken from background scene AO
     const bool colour = (SimpleState(s, kMColorWriteEnable) & 0x00FFFFFF) != 0;
     uint8_t roles = 0;
     if (zwrite && !thin) roles |= kAoDepth;
