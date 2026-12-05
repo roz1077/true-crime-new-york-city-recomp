@@ -245,6 +245,7 @@ const char* kVsEpilogue = R"(
     q.x = (p.x * 2 / surf.x - 1) * tscale.z + ext.z;
     q.y = 1 - p.y * 2 / surf.y;
     q.z = p.z * surf.z;
+    if (q.z > 1.0 && q.z < 1.0001) q.z = 1.0;
     q.xyz *= p.w;
     q.w = p.w;
     o.pos = q;
@@ -1313,8 +1314,10 @@ namespace {
 // A w buffer's reversed depth comes from the clip w alone, zparams.x * (zparams.y / w - 1), exact where z / w had
 // already rounded away; a z buffer's is 1 - z. zparams.z is the polygon offset in the units of each
 const char* kReversedClipHlsl = R"(float ReversedClip(float z, float w) {
-    if (zparams.x != 0) return zparams.x * (zparams.y - (w + zparams.z));
-    return w - z * zparams.w - zparams.z * w;
+    float rz = zparams.x != 0 ? zparams.x * (zparams.y - (w + zparams.z))
+                              : w - z * zparams.w - zparams.z * w;
+    if (w > 0 && rz < 0 && rz > -1e-4 * w) return 0;
+    return rz;
 }
 )";
 
