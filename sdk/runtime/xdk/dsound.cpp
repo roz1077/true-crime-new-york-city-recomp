@@ -778,17 +778,23 @@ void DumpOutput(const float* out, uint32_t frames) {
 void Render(float* out, uint32_t frames) {
     static std::vector<float> bins;  // the output thread alone renders
     bins.assign(size_t(frames) * kBins, 0.0f);
-    std::lock_guard<std::recursive_mutex> lock(g_lock);
-    for (auto& [obj, v] : g_voices) {
-        if (v.released || v.paused || v.sync || (!v.stream && !v.playing)) continue;
-        MixVoice(v, bins.data(), frames);
+    bool dsp_loaded = false;
+    uint8_t fl_headroom = 0;
+    uint8_t fr_headroom = 0;
+    {
+        std::lock_guard<std::recursive_mutex> lock(g_lock);
+        for (auto& [obj, v] : g_voices) {
+            if (v.released || v.paused || v.sync || (!v.stream && !v.playing)) continue;
+            MixVoice(v, bins.data(), frames);
+        }
+        dsp_loaded = dsp::Loaded();
+        if (dsp_loaded) dsp::Run(bins.data(), frames);
+        fl_headroom = g_bin_headroom[kFrontLeft];
+        fr_headroom = g_bin_headroom[kFrontRight];
     }
-    const bool dsp_loaded = dsp::Loaded();
-    if (dsp_loaded) dsp::Run(bins.data(), frames);
     const bool legacy = LegacyMix();
     const float makeup =
-        legacy ? 1.0f
-               : dsound_mix::OutputMakeupGain(dsp_loaded, g_bin_headroom[kFrontLeft], g_bin_headroom[kFrontRight]);
+        legacy ? 1.0f : dsound_mix::OutputMakeupGain(dsp_loaded, fl_headroom, fr_headroom);
     const auto limit = [legacy](float x) { return legacy ? std::clamp(x, -1.0f, 1.0f) : dsound_mix::SoftLimit(x); };
     const uint32_t audio_mode = app::AudioMode();
     for (uint32_t i = 0; i < frames; i++) {
@@ -1209,8 +1215,13 @@ BUFFER(SetBufferData, 3) {
     return 0;
 }
 BUFFER(Play, 4) {
+    if (!v.playing || (a[3] & 2)) {
+        std::fill(std::begin(v.ear), std::end(v.ear), 0.0f);
+        v.ear_pos = 0;
+    }
     v.has_gain = false;  // a new sound does not ramp from the last one's levels
     v.playing = true;
+    v.paused = false;
     v.looping = a[3] & 1;
     if (a[3] & 2) v.pos = 0;
     v.sync = a[3] & 4;
@@ -1286,7 +1297,10 @@ BUFFER(SetLoopRegion, 3) {
     return 0;
 }
 BUFFER(GetStatus, 2) {
-    W32(a[1], (v.playing ? 1u : 0u) | (v.playing && v.looping ? 4u : 0u));  // DSBSTATUS_PLAYING, DSBSTATUS_LOOPING
+    // DSBSTATUS_PLAYING (1), DSBSTATUS_PAUSED (2), DSBSTATUS_LOOPING (4)
+    const uint32_t status = (v.playing && !v.paused && !v.sync ? 1u : 0u) | (v.playing && v.paused ? 2u : 0u) |
+                            (v.playing && v.looping ? 4u : 0u);
+    W32(a[1], status);
     return 0;
 }
 BUFFER(GetCurrentPosition, 3) {
@@ -1473,7 +1487,10 @@ STREAM(GetInfo, 2) {
     return 0;
 }
 STREAM(GetStatus, 2) {
-    W32(a[1], v.packets.size() < v.max_packets ? 1u : 0u);  // XMEDIASTATUS_ACCEPT_INPUT
+    // XMEDIASTATUS_ACCEPT_INPUT (1), DSSTREAMSTATUS_PLAYING (0x10000), DSSTREAMSTATUS_PAUSED (0x20000)
+    const uint32_t status = (v.packets.size() < v.max_packets ? 1u : 0u) |
+                            (v.active && !v.paused && !v.sync ? 0x10000u : 0u) | (v.active && v.paused ? 0x20000u : 0u);
+    W32(a[1], status);
     return 0;
 }
 STREAM(Process, 3) {

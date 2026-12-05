@@ -100,8 +100,9 @@ Kind KindOf(uint64_t hash) {
 
 // a 24 bit fraction
 float Frac(uint32_t word) { return float(int32_t(word << 8)) / 2147483648.0f; }
-// the DSP's limiter on a write to memory
-float Limit(float x) { return std::clamp(x, -1.0f, 1.0f); }
+// Keep DSP intermediate summing linear so multi-voice interiors do not hard-clip
+// before Render()'s output SoftLimit(), while still guarding against NaN/runaway.
+float Limit(float x) { return std::isfinite(x) ? std::clamp(x, -8.0f, 8.0f) : 0.0f; }
 
 // The XDK's I3DL2 reverb as its DSP program runs it: a 24 kHz core, delays in samples at that rate
 struct Reverb {
