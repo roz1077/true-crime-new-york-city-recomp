@@ -169,57 +169,152 @@ bool CrosshairOverSmokeEnabled() {
 // the crosshair. Deferring bucket 0 until right after 0x1B8720 completes draws the crosshair on top of smoke.
 // TCNYC_CROSSHAIR_OVER_SMOKE=0 restores original ordering.
 X86_EXTERN_FUNC(__imp__sub_0021C800);
+
+namespace {
+bool CutoutBeforeGlassEnabled() {
+    static const bool enabled = [] {
+        const char *flag = DevEnv("TCNYC_CUTOUT_BEFORE_GLASS");
+        return !(flag && std::strcmp(flag, "0") == 0);
+    }();
+    return enabled;
+}
+
+// True for translucent-queue mesh entries whose translucent submeshes (indices
+// n0 .. n0+n1-1) are all opaque-alpha 2-pass cutouts (blend mode 0xC0, material
+// alpha 0xFF, object alpha 1.0, mesh ZWrite on). Semi-transparent glass (e.g.
+// display cabinets with alpha 0x70), additive (0x40), multiplicative (0x80),
+// fading objects, and ZWrite-off meshes return false so they draw in Pass 2
+// after all cutouts have written depth.
+bool IsDepthWritingCutout(uint8_t *base, uint32_t entry) {
+    constexpr uint32_t kMeshTranslucentDraw = TC_ADDR(0x00241010u);
+    if (!entry || !mem::IsCommitted(entry + 0x17u)) return false;
+    if (X86_MEM32(entry) != kMeshTranslucentDraw) return false;
+    if (F32(base, entry + 0x14u) < 0.99f) return false;
+    const uint32_t mesh = X86_MEM32(entry + 0x08u);
+    if (!mesh || !mem::IsCommitted(mesh + 0x4Fu)) return false;
+    if ((X86_MEM8(mesh + 0x01u) & 0x02u) != 0u) return false;
+    const uint32_t n_opaque = X86_MEM16(mesh + 0x04u);
+    const uint32_t n_trans = X86_MEM16(mesh + 0x06u);
+    const uint32_t count = n_opaque + n_trans;
+    if (n_trans == 0u || count > 256u) return false;
+    uint32_t sub = mesh + 0x50u;
+    for (uint32_t i = 0; i < count; ++i) {
+        if (!mem::IsCommitted(sub + 0x13u)) return false;
+        if (i >= n_opaque) {
+            const uint16_t flags = X86_MEM16(sub + 0x0Cu);
+            if ((flags & 0xC0u) != 0xC0u) return false;
+            if (X86_MEM8(sub + 0x13u) != 0xFFu) return false;
+        }
+        const uint32_t stages = X86_MEM8(sub + 0x01u);
+        sub += 0x0Cu + stages * 12u;
+    }
+    return true;
+}
+
+void DrainTranslucentCutoutFirst(X86Context &ctx, uint8_t *base, uint32_t this_ptr, uint32_t renderer,
+                                 uint32_t min_bucket, uint32_t max_bucket) {
+    uint32_t trans_head[256] = {};
+    bool any_cutout = false;
+    bool any_trans = false;
+    for (uint32_t b = min_bucket; b <= max_bucket; ++b) {
+        uint32_t node = X86_MEM32(this_ptr + b * 4u);
+        if (!node) continue;
+        uint32_t c_head = 0, c_tail = 0;
+        uint32_t t_head = 0, t_tail = 0;
+        for (uint32_t guard = 0; node && guard < 4096u && mem::IsCommitted(node + 7u); ++guard) {
+            const uint32_t next = X86_MEM32(node + 4u);
+            X86_MEM32(node + 4u) = 0u;
+            if (IsDepthWritingCutout(base, node)) {
+                if (c_tail) X86_MEM32(c_tail + 4u) = node;
+                else c_head = node;
+                c_tail = node;
+                any_cutout = true;
+            } else {
+                if (t_tail) X86_MEM32(t_tail + 4u) = node;
+                else t_head = node;
+                t_tail = node;
+                any_trans = true;
+            }
+            node = next;
+        }
+        X86_MEM32(this_ptr + b * 4u) = c_head;
+        trans_head[b] = t_head;
+    }
+
+    auto call_drain = [&](uint32_t lo, uint32_t hi) {
+        X86_PUSH32(hi);
+        X86_PUSH32(lo);
+        X86_PUSH32(renderer);
+        X86_PUSH32(0u);
+        ctx.ecx = this_ptr;
+        __imp__sub_0021C800(ctx, base);
+    };
+
+    if (any_cutout) call_drain(min_bucket, max_bucket);
+    for (uint32_t b = min_bucket; b <= max_bucket; ++b) X86_MEM32(this_ptr + b * 4u) = trans_head[b];
+    if (any_trans || !any_cutout) call_drain(min_bucket, max_bucket);
+}
+}  // namespace
+
 X86_FUNC(sub_0021C800) {
     constexpr uint32_t kSunReturns[] = {TC_ADDR(0x0014475A), TC_ADDR(0x00150034)};
     constexpr uint32_t kSceneTranslucentReturn = TC_ADDR(0x0013983Eu);
     const uint32_t caller = X86_MEM32(ctx.esp);
-    if (std::ranges::find(kSunReturns, caller) == std::end(kSunReturns)) {
-        const uint32_t this_ptr = ctx.ecx;
-        if (CrosshairOverSmokeEnabled() && caller == kSceneTranslucentReturn && this_ptr &&
-            mem::IsCommitted(ctx.esp + 12u) && mem::IsCommitted(this_ptr) && mem::IsCommitted(this_ptr + 0x400u)) {
-            const uint32_t renderer = X86_MEM32(ctx.esp + 4u);
-            const uint32_t min_bucket = X86_MEM32(ctx.esp + 8u);
-            const uint32_t max_bucket = X86_MEM32(ctx.esp + 12u);
-            if (min_bucket == 0u && max_bucket == 0xFFu && X86_MEM32(this_ptr) != 0u) {
-                const X86Context saved = ctx;
+    const bool is_sun_return = std::ranges::find(kSunReturns, caller) != std::end(kSunReturns);
 
-                // Draw buckets 0xFF..1 now; hold bucket 0 (crosshair) until 0x1B8720 finishes drawing smoke/fire.
-                X86_PUSH32(0xFFu);
-                X86_PUSH32(1u);
-                X86_PUSH32(renderer);
-                X86_PUSH32(0u);
-                ctx.ecx = this_ptr;
-                __imp__sub_0021C800(ctx, base);
-
-                g_deferred_bucket0 = {true, this_ptr, renderer};
-
-                ctx.ebx = saved.ebx;
-                ctx.esi = saved.esi;
-                ctx.edi = saved.edi;
-                ctx.ebp = saved.ebp;
-                ctx.eax = 0u;
-                ctx.esp = saved.esp + 16u;
-                return;
-            }
-        }
-        __imp__sub_0021C800(ctx, base);
-        return;
-    }
-    const bool enabled = [] {
+    const bool scale_depth = is_sun_return && [] {
         app::SettingsLock settings_lock;
         return app::Get().building_seam_fix;
     }();
     float previous = 1.0f;
-    if (enabled) {
+    if (scale_depth) {
         std::lock_guard lock(d3d::Lock());
         previous = d3d::State().program_depth_scale;
         d3d::State().program_depth_scale = 1.0f / 32.0f;
     }
-    __imp__sub_0021C800(ctx, base);
-    if (enabled) {
-        std::lock_guard lock(d3d::Lock());
-        d3d::State().program_depth_scale = previous;
+    auto restore_depth = [&] {
+        if (scale_depth) {
+            std::lock_guard lock(d3d::Lock());
+            d3d::State().program_depth_scale = previous;
+        }
+    };
+
+    const uint32_t this_ptr = ctx.ecx;
+    if (this_ptr && mem::IsCommitted(ctx.esp + 12u) &&
+        mem::IsCommitted(this_ptr) && mem::IsCommitted(this_ptr + 0x400u)) {
+        const uint32_t renderer = X86_MEM32(ctx.esp + 4u);
+        const uint32_t min_bucket = X86_MEM32(ctx.esp + 8u);
+        const uint32_t max_bucket = X86_MEM32(ctx.esp + 12u);
+        const bool defer_b0 = caller == kSceneTranslucentReturn && CrosshairOverSmokeEnabled() &&
+                              min_bucket == 0u && max_bucket == 0xFFu && X86_MEM32(this_ptr) != 0u;
+        const bool split_cutout = CutoutBeforeGlassEnabled() && min_bucket <= 1u && max_bucket == 0xFFu;
+        if (defer_b0 || split_cutout) {
+            const X86Context saved = ctx;
+            const uint32_t lo = defer_b0 ? 1u : min_bucket;
+            if (split_cutout) {
+                DrainTranslucentCutoutFirst(ctx, base, this_ptr, renderer, lo, max_bucket);
+            } else {
+                X86_PUSH32(max_bucket);
+                X86_PUSH32(lo);
+                X86_PUSH32(renderer);
+                X86_PUSH32(0u);
+                ctx.ecx = this_ptr;
+                __imp__sub_0021C800(ctx, base);
+            }
+            if (defer_b0) g_deferred_bucket0 = {true, this_ptr, renderer};
+            ctx.ebx = saved.ebx;
+            ctx.esi = saved.esi;
+            ctx.edi = saved.edi;
+            ctx.ebp = saved.ebp;
+            ctx.eax = 0u;
+            ctx.esp = saved.esp + 16u;
+            restore_depth();
+            return;
+        }
     }
+
+    __imp__sub_0021C800(ctx, base);
+    restore_depth();
 }
 
 X86_EXTERN_FUNC(__imp__sub_00139880);

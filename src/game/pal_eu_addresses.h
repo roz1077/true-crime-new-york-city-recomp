@@ -99,6 +99,7 @@ constexpr uint32_t TC_ADDR(uint32_t usa) {
         case 0x00240E62u: return 0x002413F2u;
         case 0x00240F74u: return 0x00241504u;
         case 0x00240F8Eu: return 0x0024151Eu;
+        case 0x00241010u: return 0x002415A0u;
         case 0x0024BAB0u: return 0x0024C070u;
         case 0x00250E7Fu: return 0x002514AFu;
         case 0x00251138u: return 0x00251768u;
@@ -683,3 +684,11 @@ constexpr uint32_t TC_ADDR(uint32_t usa) {
 #define __imp__sub_00139880 __imp__sub_00139DC0
 #define sub_001462B0 sub_001467F0
 #define __imp__sub_001462B0 __imp__sub_001467F0
+#define sub_000FC910 sub_000FCE50
+#define __imp__sub_000FC910 __imp__sub_000FCE50
+#define sub_00195400 sub_00195950
+#define __imp__sub_00195400 __imp__sub_00195950
+#define sub_00241DD0 sub_002423B0
+#define __imp__sub_00241DD0 __imp__sub_002423B0
+#define sub_002BC8B0 sub_002BCF50
+#define __imp__sub_002BC8B0 __imp__sub_002BCF50

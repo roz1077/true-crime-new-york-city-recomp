@@ -49,6 +49,7 @@ namespace {
 // guest data
 constexpr uint32_t kRandomState = TC_ADDR(0x3376C8); // 8 bytes
 constexpr uint32_t kSimTicks = TC_ADDR(0x363D0C);
+constexpr uint32_t kWorldStep = TC_ADDR(0x37F630);
 constexpr uint32_t kLastVblank = TC_ADDR(0x363D38);
 constexpr uint32_t kVblank = TC_ADDR(0x420468);
 constexpr uint32_t kAudioClockMode = TC_ADDR(0x360E0C);
@@ -205,7 +206,6 @@ constexpr uint32_t kExperimentalRenderCap = 120;
 constexpr uint32_t kRenderBeginFromMainRender = TC_ADDR(0xA75DD);
 constexpr uint32_t kGuestRenderQueueDepth = TC_ADDR(0x4C632C);
 constexpr uint32_t kVehicleStepCall = TC_ADDR(0x1CF101);
-constexpr uint32_t kWorldStep = TC_ADDR(0x37F630);
 thread_local uint32_t split_motion_vehicle = 0;
 thread_local uint32_t motion_calls = 0;
 std::atomic<bool> request_drive_test{false};
@@ -442,7 +442,13 @@ bool CameraActive(uint8_t *base) {
     const uint32_t session = X86_MEM32(kGameSession);
     if (!session || !mem::IsCommitted(session + 0xAF)) return false;
     const uint32_t camera = X86_MEM32(session + 0xAC);
-    return camera && mem::IsCommitted(camera + 0x18C) && X86_MEM8(camera + 0x18C) != 0;
+    if (!camera || !mem::IsCommitted(camera + 0x18C)) return false;
+    if (X86_MEM8(camera + 0x18C) != 0) return true;
+    // Fixed-angle gameplay and in-engine scripted cameras (e.g. mode 15 on the subway train,
+    // mode 19 on the climbing wall) clear +0x18C because look input is disabled, while still
+    // tracking a live pawn at +0x17C. Mission-load / district-teleport transitions use mode 3
+    // with target == 0.
+    return X86_MEM8(camera + 0x19) != 3 && X86_MEM32(camera + 0x17C) != 0;
 }
 
 void PrepareGameplayTiming(uint8_t *base) {
@@ -589,6 +595,44 @@ X86_FUNC(sub_000FD220) {
     __imp__sub_000FD220(ctx, base);
 }
 #endif
+
+// The script rule scheduler (0xFC910) advances its 24.8 fixed-point clock
+// [queue+0x10] by a fixed +0x100 per call, ignoring world_step ([0x37F630]).
+// Scripted NPCs update in Pass 2 (flags & 0x04), so at 60 FPS (world_step = 1.0
+// vs 2.0 at 30 FPS) rule periods run at 2x real-time speed — shrinking catch-up
+// taunt windows and doubling hurdle-jump polling (e.g. Sour Candy, BC1_M5).
+// Scale the step by world_step / 2 so 30 FPS (2.0) keeps +0x100 and 60 FPS
+// (1.0) advances by +0x80 (matching 30 Hz rule cadence).
+X86_EXTERN_FUNC(__imp__sub_000FC910);
+X86_FUNC(sub_000FC910) {
+    const uint32_t queue = X86_MEM32(ctx.esp + 4);
+    if (fast_gameplay && queue && mem::IsCommitted(queue + 0x13)) {
+        float world_step = 0.0f;
+        std::memcpy(&world_step, base + kWorldStep, sizeof(world_step));
+        if (world_step > 0.0f && world_step < 2.0f) {
+            const uint32_t step = std::clamp<uint32_t>(uint32_t(std::lround(world_step * 128.0f)), 1u, 0x100u);
+            X86_MEM32(queue + 0x10) -= (0x100u - step);
+        }
+    }
+    __imp__sub_000FC910(ctx, base);
+}
+
+// NPC jump cooldown (0x195400) decrements [ecx+0x08] (0..40) by 1 per call
+// regardless of world_step. At 60 FPS (world_step = 1.0 vs 2.0 at 30 FPS),
+// the 40-tick cooldown finishes in 0.67 s instead of 1.33 s. Hold the counter
+// on odd sim ticks when world_step < 1.5 so it ticks at 30 Hz.
+X86_EXTERN_FUNC(__imp__sub_00195400);
+X86_FUNC(sub_00195400) {
+    if (fast_gameplay && ctx.ecx && mem::IsCommitted(ctx.ecx + 0x0B)) {
+        float world_step = 0.0f;
+        std::memcpy(&world_step, base + kWorldStep, sizeof(world_step));
+        if (world_step > 0.0f && world_step < 1.5f && (X86_MEM32(kSimTicks) & 1u) != 0) {
+            const uint32_t cooldown = X86_MEM32(ctx.ecx + 0x08);
+            if (cooldown > 0 && cooldown <= 0x28u) X86_MEM32(ctx.ecx + 0x08) = cooldown + 1u;
+        }
+    }
+    __imp__sub_00195400(ctx, base);
+}
 
 // The main loop's simulation step uses elapsed vblanks in 60 FPS gameplay.
 // Cutscenes keep the clock calculation in their region's guest loop.
