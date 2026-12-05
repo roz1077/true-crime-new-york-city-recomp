@@ -850,9 +850,17 @@ void LogLine(const char* format, ...) {
         // The update installer runs from <install>/update/staged. Its log belongs to the install it is updating:
         // a logs folder inside staged is a file the package's SHA256SUMS does not list, and ApplyPackage then
         // refuses the update ("The update manifest does not cover every file"), as Beta 5 first did on Windows.
-        auto root = app::InstallRootFor(ExecutablePath().parent_path());
-        if (root.filename() == "staged" && root.parent_path().filename() == "update")
-            root = root.parent_path().parent_path();
+        std::filesystem::path root;
+#ifdef _WIN32
+        if (const wchar_t* data = _wgetenv(L"RECOMPLAUNCHER_DATA"); data && *data) root = data;
+#else
+        if (const char* data = std::getenv("RECOMPLAUNCHER_DATA"); data && *data) root = data;
+#endif
+        if (root.empty()) {
+            root = app::InstallRootFor(ExecutablePath().parent_path());
+            if (root.filename() == "staged" && root.parent_path().filename() == "update")
+                root = root.parent_path().parent_path();
+        }
         const auto dir = root / "logs";
         std::error_code ec;
         std::filesystem::create_directories(dir, ec);
@@ -1125,9 +1133,10 @@ namespace {
 // follow that process. Linux gets the same by replacing the launcher with execv.
 HANDLE g_game_process = nullptr;
 
-bool LaunchTracked(const fs::path& exe, const std::vector<std::string>& args) {
+bool LaunchTracked(const fs::path& exe, const std::vector<std::string>& args, bool inherit_stdio = false) {
     PROCESS_INFORMATION process{};
-    if (!Spawn(exe, args, process, 0)) return false;
+    HANDLE output = inherit_stdio ? GetStdHandle(STD_OUTPUT_HANDLE) : INVALID_HANDLE_VALUE;
+    if (!Spawn(exe, args, process, 0, output)) return false;
     CloseHandle(process.hThread);
     if (g_game_process) CloseHandle(g_game_process);
     g_game_process = process.hProcess;
@@ -1161,21 +1170,28 @@ int WaitForGame() {
 }
 #endif
 
-bool LaunchPal(const app::GameSource& source) {
+bool LaunchPal(const app::GameSource& source, bool prepare) {
     const auto executable = PalExecutable(source.region);
-    LogLine("handoff: starting the PAL executable (%s)", Utf8(executable).c_str());
+    LogLine("handoff: starting the PAL executable (%s, prepare=%d)", Utf8(executable).c_str(), prepare ? 1 : 0);
 #ifdef _WIN32
-    if (LaunchTracked(executable, {"--skip-launcher", "--game-source", Utf8(source.path)})) return true;
+    std::vector<std::string> args;
+    args.push_back(prepare ? "--prepare" : "--skip-launcher");
+    args.push_back("--game-source");
+    args.push_back(Utf8(source.path));
+    if (LaunchTracked(executable, args, prepare)) return true;
 #else
     // Keep the process ID for callers such as Steam and command-line wrappers.
     auto exe_arg = executable.native();
     auto source_arg = source.path.native();
-    char skip[] = "--skip-launcher";
+    std::string mode_arg = prepare ? "--prepare" : "--skip-launcher";
     char option[] = "--game-source";
-    char* argv[] = {exe_arg.data(), skip, option, source_arg.data(), nullptr};
+    char* argv[] = {exe_arg.data(), mode_arg.data(), option, source_arg.data(), nullptr};
     execv(executable.c_str(), argv);
 #endif
-    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "NYC REEDux", "Could not start the PAL game. Extract the complete release and try again.", nullptr);
+    if (!prepare) {
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "NYC REEDux",
+                                 "Could not start the PAL game. Extract the complete release and try again.", nullptr);
+    }
     return false;
 }
 

@@ -12,6 +12,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <memory>
 
@@ -28,7 +30,44 @@ namespace {
 GameRegion settings_region = GameRegion::Unknown;
 }
 
+bool UnderRecompLauncher() {
+    const char* value = std::getenv("RECOMPLAUNCHER");
+    return value && std::strcmp(value, "1") == 0;
+}
+
+std::filesystem::path RecompLauncherDataDir() {
+#ifdef _WIN32
+    if (const wchar_t* value = _wgetenv(L"RECOMPLAUNCHER_DATA"); value && *value)
+        return std::filesystem::path(value);
+#else
+    if (const char* value = std::getenv("RECOMPLAUNCHER_DATA"); value && *value)
+        return std::filesystem::path(value);
+#endif
+    return {};
+}
+
+std::filesystem::path DataDir() {
+    if (auto dir = RecompLauncherDataDir(); !dir.empty()) return dir;
+    return ExeDir();
+}
+
+std::filesystem::path PreparedMarkerPath() {
+    return DataDir() / "build" / "prepared.stamp";
+}
+
+bool WritePreparedMarker() {
+    const auto path = PreparedMarkerPath();
+    std::error_code ec;
+    std::filesystem::create_directories(path.parent_path(), ec);
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    if (!out) return false;
+    out << kImageSha1 << "\n";
+    out.flush();
+    return bool(out);
+}
+
 const char* SettingsFile() {
+    if (!RecompLauncherDataDir().empty()) return kGame.settings;
     if (settings_region == GameRegion::PalEu) return "settings-pal-eu.toml";
     if (settings_region == GameRegion::Pal) return "settings-pal.toml";
     return kGame.settings;
@@ -196,10 +235,10 @@ bool FindGame(GameFiles& game, std::string* error, const fs::path& location) {
 
     if (wrong_image) {
         constexpr wchar_t message[] = L"This Xbox release does not match the selected game executable.";
-        Alert(message);
+        if (!error) Alert(message);
         if (error) *error = Narrow(message);
     } else {
-        Alert(kGame.missing);
+        if (!error) Alert(kGame.missing);
         if (error) *error = Narrow(kGame.missing);
     }
     return false;

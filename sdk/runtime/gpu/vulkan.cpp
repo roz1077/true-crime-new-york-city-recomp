@@ -2135,6 +2135,8 @@ bool WriteRgbaTga(const char* path, const uint8_t* px, uint32_t w, uint32_t h, u
 namespace {
 // $XDG_CACHE_HOME/TrueCrimeNYC, or ~/.cache/TrueCrimeNYC; %LOCALAPPDATA%\TrueCrimeNYC on Windows
 std::filesystem::path CacheRoot() {
+    if (auto data = app::RecompLauncherDataDir(); !data.empty())
+        return data / "cache" / "vulkan";
 #ifdef _WIN32
     if (const char* local = std::getenv("LOCALAPPDATA"); local && *local)
         return std::filesystem::path(local) / "TrueCrimeNYC";

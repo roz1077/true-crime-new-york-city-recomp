@@ -125,18 +125,27 @@ std::vector<Image> Images() {
     return images;
 }
 
-fs::path WorkDir(const Image& image) { return CompilerDir() / "work" / image.exe; }
-fs::path CodeDll(const Image& image) { return ExeFolder() / (image.exe + L".dll"); }
+fs::path WorkDir(const Image& image) {
+    if (auto data = RecompLauncherDataDir(); !data.empty()) return data / "build" / "work" / image.exe;
+    return CompilerDir() / "work" / image.exe;
+}
+fs::path CodeDll(const Image& image) {
+    if (auto data = RecompLauncherDataDir(); !data.empty()) return data / "build" / (image.exe + L".dll");
+    return ExeFolder() / (image.exe + L".dll");
+}
 // Beside the DLL, not in the compiler work folder: a release deletes that folder after the first run.
-fs::path StampFile(const Image& image) { return ExeFolder() / (image.exe + L".dll.stamp"); }
+fs::path StampFile(const Image& image) {
+    if (auto data = RecompLauncherDataDir(); !data.empty()) return data / "build" / (image.exe + L".dll.stamp");
+    return ExeFolder() / (image.exe + L".dll.stamp");
+}
 std::wstring Quote(const fs::path& path) { return L"\"" + path.wstring() + L"\""; }
 fs::path CompileLog() {
 #if TCNYC_PAL_EU
-    return ExeDir() / "logs" / "compile-pal-eu.log";
+    return DataDir() / "logs" / "compile-pal-eu.log";
 #elif defined(TCNYC_PAL)
-    return ExeDir() / "logs" / "compile-pal.log";
+    return DataDir() / "logs" / "compile-pal.log";
 #else
-    return ExeDir() / "logs" / "compile.log";
+    return DataDir() / "logs" / "compile.log";
 #endif
 }
 
@@ -662,6 +671,7 @@ bool Link(const Target& target, Processes& run) {
     const fs::path stamp = StampFile(image);
     const fs::path stamp_tmp = stamp.wstring() + L".tmp";
     std::error_code ec;
+    fs::create_directories(dll.parent_path(), ec);
     // Never let an interrupted link leave a file the next launch would load.
     fs::remove(staged, ec);
     fs::remove(stamp_tmp, ec);
@@ -1110,6 +1120,170 @@ bool PrepareGameCode(const GameFiles& game) {
     MessageBoxW(nullptr, L"The game's code could not be loaded, see the log in the logs folder.", kGame.title,
                 MB_ICONERROR);
     return false;
+}
+
+namespace {
+
+std::string WideToUtf8(const std::wstring& text) {
+    if (text.empty()) return {};
+    const int n = WideCharToMultiByte(CP_UTF8, 0, text.data(), int(text.size()), nullptr, 0, nullptr, nullptr);
+    if (n <= 0) return {};
+    std::string out(size_t(n), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, text.data(), int(text.size()), out.data(), n, nullptr, nullptr);
+    return out;
+}
+
+void WriteStdHandle(DWORD which, const std::string& text) {
+    HANDLE h = GetStdHandle(which);
+    if (!h || h == INVALID_HANDLE_VALUE) return;
+    DWORD written = 0;
+    WriteFile(h, text.data(), DWORD(text.size()), &written, nullptr);
+}
+
+void EmitProgress(double fraction, const std::string& label) {
+    if (fraction < 0.0) fraction = 0.0;
+    if (fraction > 1.0) fraction = 1.0;
+    char buf[256];
+    std::snprintf(buf, sizeof(buf), "progress %.3f %s\n", fraction, label.c_str());
+    WriteStdHandle(STD_OUTPUT_HANDLE, buf);
+}
+
+void CleanLeftoverTemps(const std::vector<Target>& targets) {
+    std::error_code ec;
+    for (const Target& target : targets) {
+        const fs::path work = WorkDir(*target.image);
+        if (fs::is_directory(work, ec)) {
+            for (fs::directory_iterator it(work, ec), end; !ec && it != end; it.increment(ec)) {
+                if (it->path().extension() == ".tmp") fs::remove(it->path(), ec);
+            }
+        }
+        const fs::path dll = CodeDll(*target.image);
+        fs::remove(dll.wstring() + L".tmp", ec);
+        fs::remove(StampFile(*target.image).wstring() + L".tmp", ec);
+    }
+}
+
+}  // namespace
+
+bool PrepareGameCodeHeadless(const GameFiles& game, std::string* error) {
+    std::wstring mutex_name = std::wstring(kGame.name) + L"-GameCode";
+    HANDLE lock = CreateMutexW(nullptr, FALSE, mutex_name.c_str());
+    const DWORD wait = lock ? WaitForSingleObject(lock, INFINITE) : WAIT_FAILED;
+    if (wait != WAIT_OBJECT_0 && wait != WAIT_ABANDONED) {
+        if (lock) CloseHandle(lock);
+        const std::string msg = "Could not acquire the game-code build lock.";
+        if (error) *error = msg;
+        WriteStdHandle(STD_ERROR_HANDLE, msg + "\n");
+        return false;
+    }
+
+    g_failure.clear();
+    g_progress.stage = Stage::Translating;
+    g_progress.bytes_done = 0;
+    g_progress.bytes_total = 0;
+    g_progress.files_done = 0;
+    g_progress.files_total = 0;
+    g_progress.cancel = false;
+
+    std::vector<Image> images = Images();
+    std::vector<Target> stale = StaleTargets(game, images);
+    if (!g_failure.empty()) {
+        const std::string msg = "Preparing the game failed: " + WideToUtf8(g_failure);
+        if (error) *error = msg;
+        WriteStdHandle(STD_ERROR_HANDLE, msg + "\n");
+        ReleaseMutex(lock);
+        CloseHandle(lock);
+        return false;
+    }
+
+    if (stale.empty()) {
+        WritePreparedMarker();
+        EmitProgress(1.0, "Already built");
+        ReleaseMutex(lock);
+        CloseHandle(lock);
+        return true;
+    }
+
+    if (std::wstring blocker = Blocker(stale); !blocker.empty()) {
+        const std::string msg = WideToUtf8(blocker);
+        if (error) *error = msg;
+        WriteStdHandle(STD_ERROR_HANDLE, msg + "\n");
+        ReleaseMutex(lock);
+        CloseHandle(lock);
+        return false;
+    }
+
+    CleanLeftoverTemps(stale);
+    for (const Target& target : stale) LOGR("Game code (headless): building %ls.dll", target.image->exe.c_str());
+
+    SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);
+    EmitProgress(0.02, "Translating Xbox executable");
+    std::atomic<bool> done{false};
+    bool ok = false;
+    std::thread worker([&] {
+        ok = Build(stale);
+        done = true;
+    });
+
+    int last_permille = 20;
+    Stage last_stage = Stage::Translating;
+    uint64_t last_emit_ms = NowMs();
+    while (!done.load()) {
+        Sleep(250);
+        const Stage stage = g_progress.stage.load();
+        double frac = 0.05;
+        std::string label = "Translating Xbox executable";
+        if (stage == Stage::Compiling) {
+            const uint64_t total = g_progress.bytes_total.load();
+            const uint64_t completed = g_progress.bytes_done.load();
+            const double ratio = total ? double(completed) / double(total) : 0.0;
+            frac = 0.10 + 0.80 * std::clamp(ratio, 0.0, 1.0);
+            char buf[96];
+            std::snprintf(buf, sizeof(buf), "Compiling game code (%u/%u)",
+                          g_progress.files_done.load(), g_progress.files_total.load());
+            label = buf;
+        } else if (stage == Stage::Linking) {
+            frac = 0.95;
+            label = "Linking game code";
+        }
+        const int permille = int(frac * 1000.0);
+        const uint64_t now = NowMs();
+        if (stage != last_stage || permille != last_permille || now - last_emit_ms >= 30000) {
+            EmitProgress(frac, label);
+            last_stage = stage;
+            last_permille = permille;
+            last_emit_ms = now;
+        }
+    }
+    worker.join();
+    SetThreadExecutionState(ES_CONTINUOUS);
+
+    bool verified = false;
+    if (ok) {
+        for (const Image& image : images) {
+            if (image.xbe != IMAGE_XBE) continue;
+            Target target{&image};
+            verified = StampFor(image, game.xbe, target.stamp) && Current(target);
+            break;
+        }
+    }
+
+    ReleaseMutex(lock);
+    CloseHandle(lock);
+
+    if (!ok || !verified) {
+        std::string msg = "Preparing the game failed.";
+        if (!g_failure.empty()) msg += " " + WideToUtf8(g_failure);
+        if (std::wstring tail = CompileLogTail(); !tail.empty())
+            WriteStdHandle(STD_ERROR_HANDLE, WideToUtf8(tail) + "\n");
+        WriteStdHandle(STD_ERROR_HANDLE, msg + "\n");
+        if (error) *error = msg;
+        return false;
+    }
+
+    WritePreparedMarker();
+    EmitProgress(1.0, "Ready");
+    return true;
 }
 
 }  // namespace app

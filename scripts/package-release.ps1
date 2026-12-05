@@ -256,6 +256,7 @@ try {
         Add-ReleaseFile (Join-Path $root 'README.md') 'README.md'
         Add-ReleaseFile (Join-Path $root 'README-LINUX.md') 'README-LINUX.md'
         Add-ReleaseFile (Join-Path $root 'CHANGELOG.md') 'CHANGELOG.md'
+        Add-ReleaseFile (Join-Path $root 'recomplauncher.json') 'recomplauncher.json'
         Add-ReleaseFile (Join-Path $SdkDir 'THIRD_PARTY.txt') 'THIRD_PARTY.txt'
         Add-ReleaseFile $sdkLicence 'LICENSES/XboxXBE-Recomp-LICENSE.txt'
         Add-ReleaseFile (Join-Path $root 'LICENSE') 'LICENSES/Project-LICENSE.txt'

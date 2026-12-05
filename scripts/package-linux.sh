@@ -66,7 +66,7 @@ for build_dir in "$BUILD" "$PAL_BUILD" "$PAL_EU_BUILD"; do
         exit 1
     fi
 done
-for file in README-LINUX.md README.md sdk/THIRD_PARTY.txt sdk/LICENSE; do
+for file in README-LINUX.md README.md recomplauncher.json sdk/THIRD_PARTY.txt sdk/LICENSE; do
     if [ ! -f "$REPO/$file" ]; then
         echo "Missing package input: $REPO/$file" >&2
         exit 1
@@ -127,6 +127,7 @@ done
 cp "$REPO/README-LINUX.md" "$PKG/README-LINUX.md"
 cp "$REPO/README.md" "$PKG/README.md"
 cp "$REPO/CHANGELOG.md" "$PKG/CHANGELOG.md"
+cp "$REPO/recomplauncher.json" "$PKG/recomplauncher.json"
 cp "$REPO/sdk/THIRD_PARTY.txt" "$PKG/THIRD_PARTY.txt"
 cp "$REPO/sdk/LICENSE" "$PKG/LICENSES/XboxXBE-Recomp-LICENSE.txt"
 cp "$REPO/LICENSE" "$PKG/LICENSES/Project-LICENSE.txt"
@@ -179,7 +180,7 @@ GLIBC=$(objdump -T "$PKG/TrueCrimeNYC" "$PKG/regions/TrueCrimeNYCPAL" "$PKG/regi
 } > "$PKG/BUILD.txt"
 
 chmod 0755 "$PKG/TrueCrimeNYC"
-chmod 0644 "$PKG/README.md" "$PKG/README-LINUX.md" "$PKG/THIRD_PARTY.txt" "$PKG/BUILD.txt" \
+chmod 0644 "$PKG/README.md" "$PKG/README-LINUX.md" "$PKG/recomplauncher.json" "$PKG/THIRD_PARTY.txt" "$PKG/BUILD.txt" \
     "$PKG/assets/PUT-THE-GAME-HERE.txt" "$PKG/lib/libshaderc.so.1"
 for licence in "$PKG"/LICENSES/*; do
     if [ -e "$licence" ]; then

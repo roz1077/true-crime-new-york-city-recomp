@@ -322,13 +322,13 @@ fs::path MusicFolder() {
         folder = test;
 #endif
 #endif
-    // the default: music\ beside the executable, made on first use so it is easy to find
+    // the default: music\ in the data folder (beside the executable when standalone)
     if (folder.empty()) {
-        folder = app::ExeDir() / "music";
+        folder = app::DataDir() / "music";
         std::error_code ec;
         fs::create_directories(folder, ec);
     }
-    if (folder.is_relative()) folder = app::ExeDir() / folder;
+    if (folder.is_relative()) folder = app::DataDir() / folder;
     return folder;
 }
 

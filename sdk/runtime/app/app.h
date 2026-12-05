@@ -148,6 +148,13 @@ bool Widescreen();
 // where its compiled game code is kept.
 std::filesystem::path ExeDir();
 std::filesystem::path ExeFolder();
+// RecompLauncher integration: RECOMPLAUNCHER=1 disables self-updates; RECOMPLAUNCHER_DATA redirects all
+// writable files (settings, saves, logs, caches, compiled game DLL) into the launcher's managed data folder.
+bool UnderRecompLauncher();
+std::filesystem::path RecompLauncherDataDir();
+std::filesystem::path DataDir();
+std::filesystem::path PreparedMarkerPath();
+bool WritePreparedMarker();
 // the game in assets (game_files.cpp): its folder and this executable's xbe, from the extracted files or a disc
 // image (.iso), which it mounts as D:; false after telling the player what is missing, with error set for hosts
 // that show it themselves
@@ -161,6 +168,9 @@ std::string Sha1(const std::vector<uint8_t>& data);  // lower case hex
 // the recompiled code, <exe>.dll, built from the game in assets when missing or out of date (game_code.cpp) and
 // loaded; false after telling the player why the game cannot start, or when they chose not to start it yet
 bool PrepareGameCode(const GameFiles& game);
+// Headless --prepare mode for RecompLauncher: builds the DLL if stale without any window or dialog,
+// emitting UTF-8 "progress <0..1> <text>" lines to stdout, and writes PreparedMarkerPath() on success.
+bool PrepareGameCodeHeadless(const GameFiles& game, std::string* error = nullptr);
 int Instance();  // --instance N on the command line, 0 without: a second copy on this PC for system link tests
 // Windows: the launcher's chosen game source for the first FindGame
 void SetStartupGameLocation(std::filesystem::path location);

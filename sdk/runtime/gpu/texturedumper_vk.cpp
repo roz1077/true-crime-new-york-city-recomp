@@ -547,7 +547,7 @@ bool LatchSettings() {
     if (now == g.set) return false;
     const bool was_replacing = g.set.replacing;
     g.set = now;
-    fs::path root = app::ExeDir() / "textures";
+    fs::path root = app::DataDir() / "textures";
     g.pack_dir = root / "replacement";
     if (now.dumping) {
         g.dump_dir = root / "dumps";

@@ -364,7 +364,7 @@ struct Graphics {
         ImGui::Spacing();
 
         if (Section("FOLDER")) ImGui::EndTable();
-        const fs::path default_folder = app::ExeDir() / "music";
+        const fs::path default_folder = app::DataDir() / "music";
         const bool custom = !settings.music_folder.empty();
         ImGui::SetNextItemWidth(-ImGui::CalcTextSize("Browse...Open folderUse default").x -
                                 ImGui::GetStyle().ItemSpacing.x * 3 - ImGui::GetStyle().FramePadding.x * 6);
@@ -391,7 +391,7 @@ struct Graphics {
         if (ImGui::Button("Open folder")) {
             fs::path folder = custom ? fs::path(reinterpret_cast<const char8_t *>(settings.music_folder.c_str()))
                                      : default_folder;
-            if (folder.is_relative()) folder = app::ExeDir() / folder;
+            if (folder.is_relative()) folder = app::DataDir() / folder;
             std::error_code ec;
             fs::create_directories(folder, ec);
             const std::u8string path = folder.generic_u8string();
@@ -1027,9 +1027,12 @@ bool DrawLauncher(SDL_Window *window, SDL_Renderer *renderer, float scale, app::
     graphics.window = window;
     graphics.FindResolutions(window);
 
+    const bool managed_by_recomplauncher = app::UnderRecompLauncher();
     Updater updater;
-    updater.AdoptStaged();
-    if (check_updates) updater.Check();
+    if (!managed_by_recomplauncher) {
+        updater.AdoptStaged();
+        if (check_updates) updater.Check();
+    }
 
     Picker picker;
     SDL_Texture *banner = LoadBanner(renderer);
@@ -1214,12 +1217,16 @@ bool DrawLauncher(SDL_Window *window, SDL_Renderer *renderer, float scale, app::
                 else
                     ImGui::Text("Detected: %s", detected.region == app::GameRegion::Pal ? "European PAL (Fr/Es/It)" : "US NTSC");
                 ImGui::Spacing();
-                if (ImGui::Checkbox("Check for updates when the launcher opens", &check_updates)) {
-                    save_pref("check_updates", check_updates);
-                    if (check_updates && updater.state() == Updater::State::Idle) updater.Check();
+                if (managed_by_recomplauncher) {
+                    ImGui::TextDisabled("RecompLauncher keeps this up to date. (v%s)", Updater::Current());
+                } else {
+                    if (ImGui::Checkbox("Check for updates when the launcher opens", &check_updates)) {
+                        save_pref("check_updates", check_updates);
+                        if (check_updates && updater.state() == Updater::State::Idle) updater.Check();
+                    }
+                    ImGui::SameLine();
+                    ImGui::TextDisabled("v%s", Updater::Current());
                 }
-                ImGui::SameLine();
-                ImGui::TextDisabled("v%s", Updater::Current());
                 ImGui::EndTabItem();
             }
             if (ImGui::BeginTabItem("  GRAPHICS  ")) {

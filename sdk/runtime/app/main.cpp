@@ -106,8 +106,9 @@ void ApplyCapture(HWND hwnd, bool active) {
 void WriteGuestCrashPages(kernel::Thread& thread, EXCEPTION_POINTERS* e) {
     auto* r = e ? e->ExceptionRecord : nullptr;
     if (!r || !thread.ctx) return;
-    auto dir = ExeDir() / "CrashDumps";
-    CreateDirectoryW(dir.c_str(), nullptr);
+    auto dir = DataDir() / "CrashDumps";
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
     SYSTEMTIME st;
     GetLocalTime(&st);
     wchar_t stamp[64];
@@ -176,8 +177,9 @@ LONG WINAPI WriteCrashDump(EXCEPTION_POINTERS* e) {
         kernel::LogGuestStack(*t->ctx, 256, t);
         WriteGuestCrashPages(*t, e);
     }
-    auto dir = ExeDir() / "CrashDumps";
-    CreateDirectoryW(dir.c_str(), nullptr);
+    auto dir = DataDir() / "CrashDumps";
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
     SYSTEMTIME t;
     GetLocalTime(&t);
     wchar_t name[64];
@@ -590,7 +592,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     bool relaunched = std::wcsstr(GetCommandLineW(), L"--relaunched") != nullptr;
     std::string log = app::kGame.log;
     if (app::Instance() > 1) log += "-" + std::to_string(app::Instance());
-    logx::Init(app::ExeDir() / "logs", log, relaunched);
+    logx::Init(app::DataDir() / "logs", log, relaunched);
     app::Load();
     if (app::kGame.init) app::kGame.init();
     if (relaunched && !logx::kVerbose) LOGR("Relaunched: %s", IMAGE_XBE);
@@ -638,7 +640,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     const auto hdd = app::HddName();
     if (app::Instance())
         SetWindowTextW(app::g_hwnd, (std::wstring(app::kGame.title) + L" [" + std::to_wstring(app::Instance()) + L"]").c_str());
-    if (!kernel::Boot(std::move(game.xbe), IMAGE_XBE, game.dir, app::ExeDir() / hdd)) {
+    if (!kernel::Boot(std::move(game.xbe), IMAGE_XBE, game.dir, app::DataDir() / hdd)) {
         MessageBoxW(app::g_hwnd, L"The game failed to start, see the log in the logs folder.", app::kGame.short_title,
                     MB_ICONERROR);
         return 1;

@@ -41,6 +41,7 @@ std::filesystem::path ConfigDir() {
         std::filesystem::path p(override);
         return p.has_filename() ? p.parent_path() : p;
     }
+    if (auto data = RecompLauncherDataDir(); !data.empty()) return data;
     if (const char* xdg = std::getenv("XDG_CONFIG_HOME"); xdg && *xdg)
         return std::filesystem::path(xdg) / "TrueCrimeNYC";
     if (const char* home = std::getenv("HOME"); home && *home)

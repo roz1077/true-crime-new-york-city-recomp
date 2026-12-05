@@ -499,7 +499,7 @@ void BlockQuit() {
 }
 
 void Install() {
-    g_crash_dir = app::ExeDir() / "CrashDumps";
+    g_crash_dir = app::DataDir() / "CrashDumps";
     (void)BuildId();
     (void)ReportSignal();
     static bool warmed = false;

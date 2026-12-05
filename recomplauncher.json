@@ -1,0 +1,329 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "True Crime: New York City Recomp (NYC REEDux)",
+  "repo": "roz1077/true-crime-new-york-city-recomp",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your Xbox disc image (.iso) or extracted game folder (USA or Europe)",
+      "help": "Supports the US NTSC and both European PAL discs (standard and Fr/Es/It), as a Redump/XISO .iso or an extracted folder with default.xbe.",
+      "role": "game",
+      "formats": [
+        { "type": "file", "extensions": ["iso"] },
+        { "type": "folder" }
+      ],
+      "check": {
+        "xdvdfs": "default.xbe",
+        "file": "default.xbe"
+      },
+      "dumps": [
+        { "name": "USA", "size": 7825162240, "crc32": "3012a673" },
+        { "name": "Europe", "size": 7825162240, "crc32": "8c5032ff" },
+        { "name": "Europe (Fr,Es,It)", "size": 7825162240, "crc32": "ec6b8669" }
+      ]
+    }
+  ],
+  "start": {
+    "program": ["TrueCrimeNYC.exe", "TrueCrimeNYC"],
+    "args": ["--game-source", "{input:game}"]
+  },
+  "prepare": {
+    "program": ["TrueCrimeNYC.exe", "TrueCrimeNYC"],
+    "args": ["--prepare", "--game-source={input:game}"],
+    "label": "Game code build and disc check",
+    "done": ["{data}/build/prepared.stamp"]
+  },
+  "saves": [
+    "{data}/hdd",
+    "{data}/hdd-pal",
+    "{data}/hdd-pal-eu",
+    "{data}/settings.toml"
+  ],
+  "config": [
+    {
+      "id": "main",
+      "format": "toml",
+      "file": [{ "path": "{data}/settings.toml" }]
+    }
+  ],
+  "groups": [
+    { "id": "Display" },
+    { "id": "Graphics" },
+    { "id": "Controls" },
+    { "id": "Audio" },
+    { "id": "Advanced", "advanced": true }
+  ],
+  "settings": [
+    {
+      "id": "display_mode",
+      "label": "Display Mode",
+      "group": "Display",
+      "help": "Borderless fills the screen cleanly and works best in Big Picture and on Steam Deck.",
+      "choices": [
+        { "label": "Borderless", "set": { "display_mode": "\"borderless\"" } },
+        { "label": "Fullscreen", "set": { "display_mode": "\"fullscreen\"" } },
+        { "label": "Windowed", "set": { "display_mode": "\"windowed\"" } }
+      ],
+      "defaults": { "display_mode": "\"borderless\"" }
+    },
+    {
+      "id": "aspect_ratio",
+      "label": "Aspect Ratio",
+      "group": "Display",
+      "help": "Widens the 3D view while keeping menus and cutscenes centered.",
+      "choices": [
+        { "label": "Auto", "set": { "aspect_ratio": "0" } },
+        { "label": "4:3 (Original)", "set": { "aspect_ratio": "1333" } },
+        { "label": "16:10", "set": { "aspect_ratio": "1600" } },
+        { "label": "16:9", "set": { "aspect_ratio": "1778" } },
+        { "label": "21:9", "set": { "aspect_ratio": "2333" } },
+        { "label": "32:9", "set": { "aspect_ratio": "3556" } }
+      ],
+      "defaults": { "aspect_ratio": "0" }
+    },
+    {
+      "id": "fps_cap",
+      "label": "Frame Rate Limit",
+      "group": "Display",
+      "help": "60 FPS is recommended; 30 FPS matches the original Xbox timing.",
+      "choices": [
+        { "label": "60 FPS", "set": { "fps_cap": "60" } },
+        { "label": "30 FPS (Original)", "set": { "fps_cap": "30" } }
+      ],
+      "defaults": { "fps_cap": "60" }
+    },
+    {
+      "id": "vsync",
+      "label": "V-Sync",
+      "group": "Display",
+      "choices": [
+        { "label": "On", "set": { "vsync": "true" } },
+        { "label": "Off", "set": { "vsync": "false" } }
+      ],
+      "defaults": { "vsync": "true" }
+    },
+    {
+      "id": "hdr",
+      "label": "HDR Output",
+      "group": "Display",
+      "help": "Expands highlights for an HDR display when Windows HDR or gamescope HDR is on.",
+      "choices": [
+        { "label": "Off", "set": { "hdr": "false" } },
+        { "label": "On", "set": { "hdr": "true" } }
+      ],
+      "defaults": { "hdr": "false" }
+    },
+    {
+      "id": "render_percent",
+      "label": "Render Scale (%)",
+      "group": "Graphics",
+      "help": "Internal 3D resolution as a percentage of your display height.",
+      "slider": { "key": "render_percent", "min": 25, "max": 200, "step": 5, "format": "%d" },
+      "defaults": { "render_percent": "100" }
+    },
+    {
+      "id": "upscaler",
+      "label": "Upscaling",
+      "group": "Graphics",
+      "help": "FSR 3.1 works on any GPU; FSR 4.1 needs a supported AMD GPU on Windows; DLSS needs an NVIDIA RTX GPU.",
+      "choices": [
+        { "label": "Off (Bilinear)", "set": { "upscaler": "0" } },
+        { "label": "AMD FSR 1", "set": { "upscaler": "1" } },
+        { "label": "AMD FSR 3.1", "set": { "upscaler": "2" } },
+        { "label": "NVIDIA DLSS", "set": { "upscaler": "3" } },
+        { "label": "AMD FSR 4.1", "set": { "upscaler": "4" } }
+      ],
+      "defaults": { "upscaler": "0" }
+    },
+    {
+      "id": "smaa",
+      "label": "SMAA Anti-Aliasing",
+      "group": "Graphics",
+      "choices": [
+        { "label": "On", "set": { "smaa": "true" } },
+        { "label": "Off", "set": { "smaa": "false" } }
+      ],
+      "defaults": { "smaa": "true" }
+    },
+    {
+      "id": "msaa",
+      "label": "MSAA",
+      "group": "Graphics",
+      "help": "Hardware multisampling; off by default because it is GPU-intensive.",
+      "choices": [
+        { "label": "Off", "set": { "msaa": "0" } },
+        { "label": "2x", "set": { "msaa": "2" } },
+        { "label": "4x", "set": { "msaa": "4" } },
+        { "label": "8x", "set": { "msaa": "8" } }
+      ],
+      "defaults": { "msaa": "0" }
+    },
+    {
+      "id": "anisotropic_filtering",
+      "label": "Anisotropic Filtering",
+      "group": "Graphics",
+      "choices": [
+        { "label": "Game Default", "set": { "anisotropic_filtering": "0" } },
+        { "label": "2x", "set": { "anisotropic_filtering": "2" } },
+        { "label": "4x", "set": { "anisotropic_filtering": "4" } },
+        { "label": "8x", "set": { "anisotropic_filtering": "8" } },
+        { "label": "16x", "set": { "anisotropic_filtering": "16" } }
+      ],
+      "defaults": { "anisotropic_filtering": "0" }
+    },
+    {
+      "id": "shadow_resolution",
+      "label": "Shadow Quality",
+      "group": "Graphics",
+      "choices": [
+        { "label": "Original", "set": { "shadow_resolution": "0" } },
+        { "label": "High (1024x1024)", "set": { "shadow_resolution": "1" } },
+        { "label": "Ultra (2048x2048)", "set": { "shadow_resolution": "2" } }
+      ],
+      "defaults": { "shadow_resolution": "0" }
+    },
+    {
+      "id": "ao",
+      "label": "Ambient Occlusion (GTAO)",
+      "group": "Graphics",
+      "help": "Contact shadows in corners and under objects.",
+      "choices": [
+        { "label": "Off", "set": { "ao": "0" } },
+        { "label": "Quarter", "set": { "ao": "3" } },
+        { "label": "Half", "set": { "ao": "1" } },
+        { "label": "Full", "set": { "ao": "2" } }
+      ],
+      "defaults": { "ao": "0" }
+    },
+    {
+      "id": "fov_percent",
+      "label": "Field of View (%)",
+      "group": "Graphics",
+      "slider": { "key": "fov_percent", "min": 80, "max": 150, "step": 5, "format": "%d" },
+      "defaults": { "fov_percent": "100" }
+    },
+    {
+      "id": "prompt_style",
+      "label": "Button Prompts",
+      "group": "Controls",
+      "help": "Auto detects Xbox, PlayStation, Switch, and Steam Deck controllers.",
+      "choices": [
+        { "label": "Auto", "set": { "prompt_style": "0" } },
+        { "label": "Original Xbox", "set": { "prompt_style": "1" } },
+        { "label": "Xbox", "set": { "prompt_style": "2" } },
+        { "label": "PlayStation", "set": { "prompt_style": "3" } },
+        { "label": "Steam Deck", "set": { "prompt_style": "4" } }
+      ],
+      "defaults": { "prompt_style": "0" }
+    },
+    {
+      "id": "controller_aim_response",
+      "label": "Controller Aim Curve",
+      "group": "Controls",
+      "choices": [
+        { "label": "Refined (Radial Dead Zone)", "set": { "controller_aim_response": "0" } },
+        { "label": "Original Xbox", "set": { "controller_aim_response": "1" } }
+      ],
+      "defaults": { "controller_aim_response": "0" }
+    },
+    {
+      "id": "audio_mode",
+      "label": "Audio Mix",
+      "group": "Audio",
+      "choices": [
+        { "label": "Mono", "set": { "audio_mode": "0" } },
+        { "label": "Stereo", "set": { "audio_mode": "1" } },
+        { "label": "Dolby Pro Logic II", "set": { "audio_mode": "2" } }
+      ],
+      "defaults": { "audio_mode": "1" }
+    },
+    {
+      "id": "language",
+      "label": "Text Language (PAL Fr/Es/It)",
+      "group": "Audio",
+      "help": "Sets text and subtitles on the European Fr/Es/It disc; ignored by other discs.",
+      "choices": [
+        { "label": "English", "set": { "language": "\"english\"" } },
+        { "label": "French", "set": { "language": "\"french\"" } },
+        { "label": "Spanish", "set": { "language": "\"spanish\"" } },
+        { "label": "Italian", "set": { "language": "\"italian\"" } }
+      ],
+      "defaults": { "language": "\"english\"" }
+    },
+    {
+      "id": "renderer",
+      "label": "Windows Graphics API",
+      "group": "Advanced",
+      "help": "Direct3D 12 is the default on Windows; Vulkan is experimental on Windows and always used on Linux.",
+      "choices": [
+        { "label": "Direct3D 12", "set": { "renderer": "0" } },
+        { "label": "Vulkan (Experimental)", "set": { "renderer": "1" } }
+      ],
+      "defaults": { "renderer": "0" }
+    },
+    {
+      "id": "sharpening",
+      "label": "RCAS Sharpening (%)",
+      "group": "Advanced",
+      "slider": { "key": "sharpening", "min": 0, "max": 100, "step": 5, "format": "%d" },
+      "defaults": { "sharpening": "0" }
+    },
+    {
+      "id": "custom_textures",
+      "label": "Custom Texture Packs",
+      "group": "Advanced",
+      "choices": [
+        { "label": "On", "set": { "custom_textures": "true" } },
+        { "label": "Off", "set": { "custom_textures": "false" } }
+      ],
+      "defaults": { "custom_textures": "true" }
+    },
+    {
+      "id": "show_fps",
+      "label": "FPS Counter",
+      "group": "Advanced",
+      "choices": [
+        { "label": "Off", "set": { "show_fps": "false" } },
+        { "label": "On", "set": { "show_fps": "true" } }
+      ],
+      "defaults": { "show_fps": "false" }
+    }
+  ],
+  "folders": {
+    "logs": [{ "path": "{data}/logs" }],
+    "music": [{ "path": "{data}/music" }],
+    "textures": [{ "path": "{data}/textures/replacement" }],
+    "cache": [{ "path": "{data}/cache" }]
+  },
+  "actions": [
+    {
+      "id": "open_music",
+      "label": "Open Custom Music Folder",
+      "help": "Drop MP3, OGG, FLAC, WAV or WMA songs here.",
+      "open": "music"
+    },
+    {
+      "id": "open_textures",
+      "label": "Open Texture Packs Folder",
+      "help": "Place PNG or DDS replacement textures here.",
+      "open": "textures"
+    },
+    {
+      "id": "clear_cache",
+      "label": "Clear Shader Cache",
+      "help": "Removes compiled shader caches; they will rebuild on next launch.",
+      "clear": "cache/shaders"
+    }
+  ],
+  "system": {
+    "windows": {
+      "version": "10",
+      "graphics": { "d3d12": "12_0" }
+    },
+    "linux": {
+      "glibc": "2.38",
+      "graphics": { "vulkan": "1.1" }
+    }
+  }
+}

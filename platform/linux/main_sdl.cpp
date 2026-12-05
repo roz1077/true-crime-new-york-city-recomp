@@ -5,6 +5,7 @@
 #include <cstring>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <SDL3/SDL.h>
@@ -43,22 +44,68 @@ void OnSignal(int) { g_quit = 1; }
 int main(int argc, char** argv) {
     linux_crash::BlockQuit();  // before any thread starts, so only the watchdog takes SIGQUIT
     linux_crash::Install();    // catch crashes during launcher/ISO detection/handoff too
-    if (const auto handled = launcher::Updater::HandleStartup(argc > 1 ? argv[1] : "")) return *handled;
+    const bool under_recomplauncher = app::UnderRecompLauncher();
+    if (!under_recomplauncher) {
+        if (const auto handled = launcher::Updater::HandleStartup(argc > 1 ? argv[1] : "")) return *handled;
+    }
     std::string location;  // the game's folder or its disc image; empty: assets beside the executable
     bool skip_launcher = false;
+    bool prepare = false;
     for (int i = 1; i < argc; ++i) {
-        if ((!std::strcmp(argv[i], "--assets") || !std::strcmp(argv[i], "--iso") || !std::strcmp(argv[i], "--game-source")) && i + 1 < argc) location = argv[++i];
-        else if (!std::strcmp(argv[i], "--instance") && i + 1 < argc) {
+        const std::string_view arg(argv[i]);
+        if ((arg == "--assets" || arg == "--iso" || arg == "--game-source") && i + 1 < argc) location = argv[++i];
+        else if (arg.starts_with("--game-source=")) location = std::string(arg.substr(14));
+        else if (arg == "--prepare") prepare = true;
+        else if (arg == "--instance" && i + 1 < argc) {
             setenv("INSTANCE", argv[++i], 1);
             skip_launcher = true;
-        } else if (!std::strcmp(argv[i], "--skip-launcher")) skip_launcher = true;
-        else if (argv[i][0] != '-') location = argv[i];
+        } else if (arg == "--skip-launcher") skip_launcher = true;
+        else if (!arg.empty() && arg[0] != '-') location = argv[i];
     }
 
     app::GameSource source;
     source.path = location;
-    launcher::LogLine("launcher: start (skip=%d source=%s)", skip_launcher ? 1 : 0,
-                      source.path.empty() ? "(local assets)" : source.path.c_str());
+    launcher::LogLine("launcher: start (skip=%d prepare=%d source=%s%s)", skip_launcher ? 1 : 0, prepare ? 1 : 0,
+                      source.path.empty() ? "(local assets)" : source.path.c_str(),
+                      under_recomplauncher ? ", RecompLauncher" : "");
+
+    if (prepare) {
+        logx::Init(app::DataDir() / "logs", app::kGame.log);
+        const auto detected = app::DetectGameSource(source.path);
+        if (detected.region == app::GameRegion::Unknown) {
+            std::printf("wrong-input game This is not a supported True Crime: New York City Xbox disc image or folder.\n");
+            std::fflush(stdout);
+            logx::Flush();
+            return 1;
+        }
+        source = detected;
+#ifndef TCNYC_PAL
+        if (app::IsPal(source.region)) {
+            launcher::LogLine("prepare: PAL disc, starting the region executable");
+            logx::Flush();
+            return launcher::LaunchPal(source, /*prepare=*/true) ? 0 : 1;
+        }
+#endif
+        app::GameFiles game;
+        std::string game_error;
+        if (!app::FindGame(game, &game_error, source.path)) {
+            std::printf("wrong-input game %s\n",
+                        game_error.empty() ? "Unsupported Xbox disc image or folder." : game_error.c_str());
+            std::fflush(stdout);
+            logx::Flush();
+            return 1;
+        }
+        if (!app::WritePreparedMarker()) {
+            std::fprintf(stderr, "Failed to write %s\n", app::PreparedMarkerPath().c_str());
+            std::fflush(stderr);
+            logx::Flush();
+            return 1;
+        }
+        std::printf("progress 1 Ready\n");
+        std::fflush(stdout);
+        logx::Flush();
+        return 0;
+    }
     if (!skip_launcher && source.path.empty()) {
         launcher::LogLine("launcher: opening the launcher window");
         if (!launcher::Run(source)) {
@@ -82,17 +129,20 @@ int main(int argc, char** argv) {
     }
 #endif
 
-    launcher::LogLine("handoff: holding the game files");
-    const auto game_files = launcher::Updater::HoldGameFiles();
-    if (!game_files) {
-        launcher::LogLine("handoff: the game files are unavailable");
-        return 1;
+    std::shared_ptr<void> game_files;
+    if (!under_recomplauncher) {
+        launcher::LogLine("handoff: holding the game files");
+        game_files = launcher::Updater::HoldGameFiles();
+        if (!game_files) {
+            launcher::LogLine("handoff: the game files are unavailable");
+            return 1;
+        }
     }
 
     // the settings decide the window, so the log and settings load come first
     std::string log_name = app::kGame.log;
     if (app::Instance() > 1) log_name += "-" + std::to_string(app::Instance());
-    logx::Init(app::ExeDir() / "logs", log_name);
+    logx::Init(app::DataDir() / "logs", log_name);
     linux_crash::Install();
     app::Load();
     if (app::kGame.init) app::kGame.init();
@@ -168,7 +218,7 @@ int main(int argc, char** argv) {
     input::RegisterMouse(window);
 
     const auto hdd = app::HddName();
-    if (!kernel::Boot(std::move(game.xbe), IMAGE_XBE, game.dir, app::ExeDir() / hdd)) {
+    if (!kernel::Boot(std::move(game.xbe), IMAGE_XBE, game.dir, app::DataDir() / hdd)) {
         SDL_DestroyWindow(window);
         SDL_Quit();
         return 1;
