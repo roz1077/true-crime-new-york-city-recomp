@@ -847,7 +847,8 @@ bool SharedCompiler() {
 #ifdef TCNYC_PAL
     return fs::is_regular_file(ExeDir() / "TrueCrimeNYC.exe", ec);
 #else
-    return fs::is_regular_file(ExeDir() / kRegionsFolder / "TrueCrimeNYCPAL.exe", ec);
+    return fs::is_regular_file(ExeDir() / kRegionsFolder / "TrueCrimeNYCPAL.exe", ec) ||
+           fs::is_regular_file(ExeDir() / kRegionsFolder / "TrueCrimeNYCPALEU.exe", ec);
 #endif
 }
 
@@ -1197,7 +1198,14 @@ bool PrepareGameCodeHeadless(const GameFiles& game, std::string* error) {
     }
 
     if (stale.empty()) {
-        WritePreparedMarker();
+        if (!WritePreparedMarker()) {
+            const std::string msg = "Preparing the game failed: could not write the prepared marker.";
+            if (error) *error = msg;
+            WriteStdHandle(STD_ERROR_HANDLE, msg + "\n");
+            ReleaseMutex(lock);
+            CloseHandle(lock);
+            return false;
+        }
         EmitProgress(1.0, "Already built");
         ReleaseMutex(lock);
         CloseHandle(lock);
@@ -1281,7 +1289,12 @@ bool PrepareGameCodeHeadless(const GameFiles& game, std::string* error) {
         return false;
     }
 
-    WritePreparedMarker();
+    if (!WritePreparedMarker()) {
+        const std::string msg = "Preparing the game failed: could not write the prepared marker.";
+        if (error) *error = msg;
+        WriteStdHandle(STD_ERROR_HANDLE, msg + "\n");
+        return false;
+    }
     EmitProgress(1.0, "Ready");
     return true;
 }

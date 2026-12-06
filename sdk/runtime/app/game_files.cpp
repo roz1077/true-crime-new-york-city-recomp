@@ -67,7 +67,7 @@ bool WritePreparedMarker() {
 }
 
 const char* SettingsFile() {
-    if (!RecompLauncherDataDir().empty()) return kGame.settings;
+    if (!RecompLauncherDataDir().empty()) return "settings.toml";
     if (settings_region == GameRegion::PalEu) return "settings-pal-eu.toml";
     if (settings_region == GameRegion::Pal) return "settings-pal.toml";
     return kGame.settings;

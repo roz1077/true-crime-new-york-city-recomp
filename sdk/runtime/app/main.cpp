@@ -101,14 +101,25 @@ void ApplyCapture(HWND hwnd, bool active) {
     }
 }
 
+wchar_t g_crash_dir[1024]{};
+
+void InitCrashDumpDir() {
+    const auto dir = DataDir() / "CrashDumps";
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    const std::wstring s = dir.wstring();
+    if (s.size() < std::size(g_crash_dir)) {
+        std::wmemcpy(g_crash_dir, s.c_str(), s.size() + 1);
+    }
+}
+
 // Guest pages worth keeping when the guest faults: the pages around the faulting address, the faulting thread's
 // stack (the minidump only has host memory) and the nine renderer effect slots at renderer+0x55C0.
 void WriteGuestCrashPages(kernel::Thread& thread, EXCEPTION_POINTERS* e) {
     auto* r = e ? e->ExceptionRecord : nullptr;
-    if (!r || !thread.ctx) return;
-    auto dir = DataDir() / "CrashDumps";
-    std::error_code ec;
-    std::filesystem::create_directories(dir, ec);
+    if (!r || !thread.ctx || !g_crash_dir[0]) return;
+    CreateDirectoryW(g_crash_dir, nullptr);
+    const std::filesystem::path dir(g_crash_dir);
     SYSTEMTIME st;
     GetLocalTime(&st);
     wchar_t stamp[64];
@@ -177,15 +188,14 @@ LONG WINAPI WriteCrashDump(EXCEPTION_POINTERS* e) {
         kernel::LogGuestStack(*t->ctx, 256, t);
         WriteGuestCrashPages(*t, e);
     }
-    auto dir = DataDir() / "CrashDumps";
-    std::error_code ec;
-    std::filesystem::create_directories(dir, ec);
+    if (!g_crash_dir[0]) return EXCEPTION_CONTINUE_SEARCH;
+    CreateDirectoryW(g_crash_dir, nullptr);
     SYSTEMTIME t;
     GetLocalTime(&t);
-    wchar_t name[64];
-    swprintf(name, 64, L"%ls.%04u.%02u.%02u_%02u.%02u.%02u.dmp", kGame.name, t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute,
-             t.wSecond);
-    HANDLE f = CreateFileW((dir / name).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    wchar_t path[1200];
+    swprintf(path, std::size(path), L"%ls\\%ls.%04u.%02u.%02u_%02u.%02u.%02u.dmp", g_crash_dir, kGame.name, t.wYear,
+             t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+    HANDLE f = CreateFileW(path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) return EXCEPTION_CONTINUE_SEARCH;
     MINIDUMP_EXCEPTION_INFORMATION info{GetCurrentThreadId(), e, FALSE};
     MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), f,
@@ -584,6 +594,7 @@ void SetStartupGameLocation(std::filesystem::path location) {
 } // namespace app
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
+    app::InitCrashDumpDir();
     app::InstallCrashHandler();
     AddVectoredExceptionHandler(1, app::GuestWatchHandler);
     timeBeginPeriod(1);

@@ -12,7 +12,7 @@ bool Run(app::GameSource& source);
 // Starts the game in its own process, so the launcher's shutdown cannot stop it.
 // `instance` is passed on for multi-instance runs.
 bool LaunchGame(const app::GameSource& source, int instance);
-bool LaunchPal(const app::GameSource& source, bool prepare = false);
+bool LaunchPal(const app::GameSource& source, bool prepare = false, int instance = 0);
 #ifdef _WIN32
 // Keeps d3d11.dll and dxgi.dll loaded for the rest of the process once the launcher's renderer exists, so a
 // graphics driver thread an overlay kept alive cannot call into an unloaded DLL (issue #22).

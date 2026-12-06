@@ -15,11 +15,11 @@ This is the native SDL3 + Vulkan build. It does not use Proton.
 
 1. Extract the tarball into a folder you can write to.
 2. Run `./TrueCrimeNYC` to open the launcher.
-3. Select your Xbox ISO and choose **Launch game**. The ISO stays in its original
+3. Select your Xbox ISO and choose **HIT THE STREETS**. The ISO stays in its original
    location. If you already have a disc image or extracted files in `assets/`
    beside the executable, choose **Use local assets**.
-4. Use the **Graphics** tab to change display and rendering settings before launching.
-   **Save graphics** also saves changes without starting the game.
+4. Use the **Graphics**, **Music**, **Audio**, and **Controls** tabs to configure options before launching.
+   **Save settings** also saves changes without starting the game.
 
 Pass a folder or image on the command line to start directly. Use
 `--skip-launcher` for direct startup with local assets:
@@ -44,7 +44,7 @@ The package also contains:
   `TrueCrimeNYC`; it starts the one that matches your disc.
 - `lib/libshaderc.so.1`: the bundled shader compiler, loaded from beside the
   executable.
-- `README.md`, `README-LINUX.md`, `BUILD.txt` and `THIRD_PARTY.txt`.
+- `README.md`, `README-LINUX.md`, `CHANGELOG.md`, `recomplauncher.json`, `BUILD.txt` and `THIRD_PARTY.txt`.
 - `SHA256SUMS` and `UPDATE-PROTOCOL` for verifying update packages.
 - `LICENSES/XboxXBE-Recomp-LICENSE.txt` for the SDK, plus `LICENSES/imgui-LICENSE.txt`
   and the shaderc/glslang copyright files when the build host provides them.
@@ -88,13 +88,16 @@ wrong, for example an Xbox pad used through Steam Input on a Deck, set `prompt_s
 ## Paths
 
 - Logs: `logs/` beside the executable.
-- Game data and saves: `hdd/` beside the executable.
+- Crash dumps: `CrashDumps/` beside the executable.
+- Game data and saves: `hdd/` (`hdd-pal/`, `hdd-pal-eu/` for PAL) beside the executable.
+- Custom music: `music/` beside the executable.
 - Texture packs: `textures/replacement/` beside the executable.
 - Texture dumps: `textures/dumps/` beside the executable.
 - Settings: `$XDG_CONFIG_HOME/TrueCrimeNYC/settings.toml`
   (normally `~/.config/TrueCrimeNYC/settings.toml`).
 - Shader cache: `$XDG_CACHE_HOME/TrueCrimeNYC/shaders`
   (normally `~/.cache/TrueCrimeNYC/shaders`).
+- **RecompLauncher:** when launched via RecompLauncher (`RECOMPLAUNCHER_DATA`), logs, crash dumps, saves, music, textures, `settings.toml`, and `cache/vulkan/` all live under RecompLauncher's managed data folder.
 
 ## Texture packs
 

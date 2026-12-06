@@ -1170,7 +1170,7 @@ int WaitForGame() {
 }
 #endif
 
-bool LaunchPal(const app::GameSource& source, bool prepare) {
+bool LaunchPal(const app::GameSource& source, bool prepare, int instance) {
     const auto executable = PalExecutable(source.region);
     LogLine("handoff: starting the PAL executable (%s, prepare=%d)", Utf8(executable).c_str(), prepare ? 1 : 0);
 #ifdef _WIN32
@@ -1178,15 +1178,27 @@ bool LaunchPal(const app::GameSource& source, bool prepare) {
     args.push_back(prepare ? "--prepare" : "--skip-launcher");
     args.push_back("--game-source");
     args.push_back(Utf8(source.path));
+    if (!prepare && instance > 0) {
+        args.push_back("--instance");
+        args.push_back(std::to_string(instance));
+    }
     if (LaunchTracked(executable, args, prepare)) return true;
 #else
     // Keep the process ID for callers such as Steam and command-line wrappers.
-    auto exe_arg = executable.native();
-    auto source_arg = source.path.native();
-    std::string mode_arg = prepare ? "--prepare" : "--skip-launcher";
-    char option[] = "--game-source";
-    char* argv[] = {exe_arg.data(), mode_arg.data(), option, source_arg.data(), nullptr};
-    execv(executable.c_str(), argv);
+    std::vector<std::string> storage;
+    storage.push_back(executable.native());
+    storage.push_back(prepare ? "--prepare" : "--skip-launcher");
+    storage.push_back("--game-source");
+    storage.push_back(source.path.native());
+    if (!prepare && instance > 0) {
+        storage.push_back("--instance");
+        storage.push_back(std::to_string(instance));
+    }
+    std::vector<char*> argv;
+    argv.reserve(storage.size() + 1);
+    for (auto& s : storage) argv.push_back(s.data());
+    argv.push_back(nullptr);
+    execv(executable.c_str(), argv.data());
 #endif
     if (!prepare) {
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "NYC REEDux",

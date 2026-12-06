@@ -13,6 +13,7 @@
 #include <imgui.h>
 
 #include "app/app.h"
+#include "core/diag.h"
 #include "core/input.h"
 #include "core/log.h"
 #include "crash_linux.h"
@@ -39,6 +40,15 @@ void Init();
 namespace {
 volatile std::sig_atomic_t g_quit = 0;
 void OnSignal(int) { g_quit = 1; }
+const char* RegionName(app::GameRegion region) {
+    switch (region) {
+        case app::GameRegion::Ntsc: return "US NTSC";
+        case app::GameRegion::Pal: return "European PAL";
+        case app::GameRegion::PalEu: return "European PAL (other)";
+        case app::GameRegion::Unknown: return "unknown";
+    }
+    return "unknown";
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -81,7 +91,7 @@ int main(int argc, char** argv) {
         source = detected;
 #ifndef TCNYC_PAL
         if (app::IsPal(source.region)) {
-            launcher::LogLine("prepare: PAL disc, starting the region executable");
+            launcher::LogLine("prepare: %s disc, starting the region executable", RegionName(source.region));
             logx::Flush();
             return launcher::LaunchPal(source, /*prepare=*/true) ? 0 : 1;
         }
@@ -124,8 +134,8 @@ int main(int argc, char** argv) {
         if (detected.region != app::GameRegion::Unknown) source = detected;
     }
     if (app::IsPal(source.region)) {
-        launcher::LogLine("handoff: PAL disc, starting the region executable");
-        return launcher::LaunchPal(source) ? 0 : 1;
+        launcher::LogLine("handoff: %s disc, starting the region executable", RegionName(source.region));
+        return launcher::LaunchPal(source, false, app::Instance()) ? 0 : 1;
     }
 #endif
 
@@ -163,7 +173,7 @@ int main(int argc, char** argv) {
     app::GameFiles game;
     std::string game_error;
     if (!app::FindGame(game, &game_error, source.path)) {
-        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "True Crime NYC", game_error.c_str(), nullptr);
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "NYC REEDux", game_error.c_str(), nullptr);
         SDL_Quit();
         return 1;
     }
@@ -251,7 +261,8 @@ int main(int argc, char** argv) {
                     input::GamepadRemoved(int32_t(event.gdevice.which));
                     break;
                 case SDL_EVENT_KEY_DOWN:
-                    if (event.key.scancode == SDL_SCANCODE_F3) {
+                    if (event.key.scancode == SDL_SCANCODE_F3 &&
+                        (std::getenv("TCNYC_TRACE") || !diag::CaptureDir().empty())) {
                         gpu::g_capture.store(true);
                         LOGR("linux: frame trace requested");
                     }

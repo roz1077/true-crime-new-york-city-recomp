@@ -868,7 +868,7 @@ const char *Help(Row row) {
         return "How bright the bloom glow is. 100% is the original, very subtle look.";
     case Row::Upscaler:
 #ifdef _WIN32
-        return "FSR 1 sharpens when scaling up. Experimental FSR 3.1, FSR 4.1 and DLSS run at Render scale "
+        return "FSR 1 sharpens when scaling up. FSR 3.1, FSR 4.1 and experimental DLSS run at Render scale "
                "50% (Performance), 58% (Balanced), 67% (Quality) or 100% (Native AA). FSR 4.1 needs AMD's SDK 2.x loader and upscaler DLLs beside the "
                "game; it uses FSR 3.1 when the driver exposes only 3.1. DLSS is experimental and needs an "
                "NVIDIA RTX adapter and NVIDIA's nvngx_dlss.dll beside the game.";
@@ -878,7 +878,7 @@ const char *Help(Row row) {
                "DLSS requires an NVIDIA RTX adapter and the NGX runtime.";
 #else
         return "How the picture is scaled up. AMD FSR 1 keeps edges sharper than Bilinear below 100% Render scale. "
-               "Experimental FSR 3.1 runs at Render scale 50% (Performance), 58% (Balanced), 67% (Quality) or 100% "
+               "FSR 3.1 runs at Render scale 50% (Performance), 58% (Balanced), 67% (Quality) or 100% "
                "(Native AA).";
 #endif
     case Row::Sharpening:
@@ -886,7 +886,7 @@ const char *Help(Row row) {
                "scales below 100%. The HUD is not sharpened.";
     case Row::LowLatency:
         if (!gpu::g_low_latency_available.load(std::memory_order_relaxed))
-            return "Needs a driver with Vulkan present wait (VK_KHR_present_wait).";
+            return "Low latency is unavailable on the current renderer.";
         return "Lets only one frame wait for the display, so the controls respond sooner. "
                "Can lower the frame rate on a slow GPU.";
     case Row::VSync:

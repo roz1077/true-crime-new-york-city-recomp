@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build the native Linux/SteamOS test package from a native build directory.
+# Build the native Linux/SteamOS release package from native build directories.
 #   scripts/package-linux.sh [ntsc-build-dir] [output-dir] [pal-build-dir] [pal-eu-build-dir]
 set -euo pipefail
 umask 022
@@ -66,7 +66,7 @@ for build_dir in "$BUILD" "$PAL_BUILD" "$PAL_EU_BUILD"; do
         exit 1
     fi
 done
-for file in README-LINUX.md README.md recomplauncher.json sdk/THIRD_PARTY.txt sdk/LICENSE; do
+for file in README-LINUX.md README.md CHANGELOG.md LICENSE recomplauncher.json sdk/THIRD_PARTY.txt sdk/LICENSE sdk/third_party/fsr3_vk/LICENSE.txt; do
     if [ ! -f "$REPO/$file" ]; then
         echo "Missing package input: $REPO/$file" >&2
         exit 1
@@ -135,6 +135,13 @@ cp "$REPO/sdk/third_party/fsr3_vk/LICENSE.txt" "$PKG/LICENSES/AMD-FidelityFX-SDK
 
 if [ -f "$BUILD/CMakeCache.txt" ]; then
     DLSS_SDK=$(sed -n 's/^TCNYC_DLSS_SDK:PATH=//p' "$BUILD/CMakeCache.txt")
+    for region_dir in "$PAL_BUILD" "$PAL_EU_BUILD"; do
+        REGION_DLSS=$(sed -n 's/^TCNYC_DLSS_SDK:PATH=//p' "$region_dir/CMakeCache.txt")
+        if [ "$REGION_DLSS" != "$DLSS_SDK" ]; then
+            echo "TCNYC_DLSS_SDK mismatch between $BUILD ('$DLSS_SDK') and $region_dir ('$REGION_DLSS'). Rebuild all regions with matching DLSS settings." >&2
+            exit 1
+        fi
+    done
     if [ -n "$DLSS_SDK" ]; then
         case "$DLSS_SDK" in /*) ;; *) DLSS_SDK="$REPO/$DLSS_SDK" ;; esac
         if [ -f "$DLSS_SDK/include/nvsdk_ngx_helpers_vk.h" ] &&
@@ -172,7 +179,7 @@ EOF
 GLIBC=$(objdump -T "$PKG/TrueCrimeNYC" "$PKG/regions/TrueCrimeNYCPAL" "$PKG/regions/TrueCrimeNYCPALEU" | grep -oE 'GLIBC_[0-9.]+' | sort -V | tail -1 || true)
 [ -n "$GLIBC" ] || GLIBC=unknown
 {
-    echo "True Crime: New York City - native Linux build"
+    echo "NYC REEDux - native Linux build"
     echo "Version: $VERSION"
     echo "Built: $BUILD_TIME"
     echo "Git: $(git -C "$REPO" describe --always --dirty 2>/dev/null || echo unknown)"
@@ -180,14 +187,14 @@ GLIBC=$(objdump -T "$PKG/TrueCrimeNYC" "$PKG/regions/TrueCrimeNYCPAL" "$PKG/regi
 } > "$PKG/BUILD.txt"
 
 chmod 0755 "$PKG/TrueCrimeNYC"
-chmod 0644 "$PKG/README.md" "$PKG/README-LINUX.md" "$PKG/recomplauncher.json" "$PKG/THIRD_PARTY.txt" "$PKG/BUILD.txt" \
+chmod 0644 "$PKG/README.md" "$PKG/README-LINUX.md" "$PKG/CHANGELOG.md" "$PKG/recomplauncher.json" "$PKG/THIRD_PARTY.txt" "$PKG/BUILD.txt" \
     "$PKG/assets/PUT-THE-GAME-HERE.txt" "$PKG/lib/libshaderc.so.1"
 for licence in "$PKG"/LICENSES/*; do
     if [ -e "$licence" ]; then
         chmod 0644 "$licence"
     fi
 done
-chmod 0755 "$PKG" "$PKG/lib" "$PKG/assets" "$PKG/LICENSES" "$PKG/regions"
+chmod 0755 "$PKG" "$PKG/lib" "$PKG/assets" "$PKG/LICENSES" "$PKG/music" "$PKG/regions"
 
 mkdir -p "$OUT"
 if [[ -n $(find "$PKG" -type f \( -iname '*.xbe' -o -iname '*.iso' \) -print -quit) ]]; then

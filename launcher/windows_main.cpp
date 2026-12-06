@@ -142,7 +142,7 @@ int WINAPI wWinMain(HINSTANCE hinstance, HINSTANCE previous, PWSTR args, int sho
     }
     if (app::IsPal(source.region)) {
         launcher::LogLine("handoff: %s disc, starting the region executable", RegionName(source.region));
-        return launcher::LaunchPal(source) ? launcher::WaitForGame() : 1;
+        return launcher::LaunchPal(source, false, app::Instance()) ? launcher::WaitForGame() : 1;
     }
 #endif
     std::shared_ptr<void> game_files;

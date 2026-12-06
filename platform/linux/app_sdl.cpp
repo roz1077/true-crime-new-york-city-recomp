@@ -1,6 +1,5 @@
 // Native Linux host: the app layer on SDL3. Replaces app/main.cpp and app/settings.cpp's
-// Win32 display code for the native build. Settings persistence is the next step; the
-// first windowed build uses the defaults and the same display/query contract.
+// Win32 display code for the native build (persistence lives in settings_linux.cpp).
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -239,7 +238,70 @@ Settings& Get() {
 
 Settings Snapshot() {
     std::lock_guard<std::recursive_mutex> guard(g_settings_lock);
-    return Get();
+    Settings& g = Get();
+    Settings s;
+    s.display_mode = g.display_mode;
+    s.width = g.width;
+    s.height = g.height;
+    s.render_percent = g.render_percent;
+    s.aspect = g.aspect;
+    s.renderer = g.renderer;
+    s.remove_cutscene_bars = g.remove_cutscene_bars;
+    s.fmv_keep_aspect = g.fmv_keep_aspect;
+    s.ultrawide_hud_edges = g.ultrawide_hud_edges;
+    s.language = g.language;
+    s.audio_mode = g.audio_mode;
+    s.force_stereo_output = g.force_stereo_output;
+    s.force_volume_mix = g.force_volume_mix;
+    s.sound_volume = g.sound_volume;
+    s.music_volume = g.music_volume;
+    s.sfx_volume = g.sfx_volume;
+    s.ambient_volume = g.ambient_volume;
+    s.voice_volume = g.voice_volume;
+    s.cinema_volume = g.cinema_volume;
+    s.vsync = g.vsync;
+    s.low_latency = g.low_latency;
+    s.taa = g.taa;
+    s.upscaler = g.upscaler;
+    s.sharpening = g.sharpening;
+    s.aniso = g.aniso;
+    s.smaa = g.smaa;
+    s.bloom = g.bloom;
+    s.bloom_strength = g.bloom_strength;
+    s.shadow_resolution = g.shadow_resolution;
+    s.shadow_softness = g.shadow_softness;
+    s.night_shadow_stabilizer = g.night_shadow_stabilizer;
+    s.dof = g.dof;
+    s.ao = g.ao;
+    s.ao_method = g.ao_method;
+    s.ao_quality = g.ao_quality;
+    s.city_range = std::atomic_ref(g.city_range).load(std::memory_order_relaxed);
+    s.city_inner_detail = std::atomic_ref(g.city_inner_detail).load(std::memory_order_relaxed);
+    s.city_outer_detail = std::atomic_ref(g.city_outer_detail).load(std::memory_order_relaxed);
+    s.building_seam_fix = g.building_seam_fix;
+    s.object_detail = std::atomic_ref(g.object_detail).load(std::memory_order_relaxed);
+    s.traffic_density = std::atomic_ref(g.traffic_density).load(std::memory_order_relaxed);
+    s.traffic_distance = std::atomic_ref(g.traffic_distance).load(std::memory_order_relaxed);
+    s.ped_density = std::atomic_ref(g.ped_density).load(std::memory_order_relaxed);
+    s.ped_limit = std::atomic_ref(g.ped_limit).load(std::memory_order_relaxed);
+    s.ped_detail = std::atomic_ref(g.ped_detail).load(std::memory_order_relaxed);
+    s.pc_contrast = g.pc_contrast;
+    s.gamma = g.gamma;
+    s.brightness = g.brightness;
+    s.contrast = g.contrast;
+    s.saturation = g.saturation;
+    s.custom_textures = g.custom_textures;
+    s.dump_textures = g.dump_textures;
+    s.texture_dump_format = g.texture_dump_format;
+    s.hdr = g.hdr;
+    s.hdr_paper_white = g.hdr_paper_white;
+    s.hdr_peak = g.hdr_peak;
+    s.hdr_highlights = g.hdr_highlights;
+    s.join_ip = g.join_ip;
+    s.music_folder = g.music_folder;
+    s.fps_cap = g.fps_cap;
+    s.msaa = g.msaa;
+    return s;
 }
 
 SettingsLock::SettingsLock() { g_settings_lock.lock(); }

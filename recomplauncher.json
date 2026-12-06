@@ -77,7 +77,7 @@
         { "label": "4:3 (Original)", "set": { "aspect_ratio": "1333" } },
         { "label": "16:10", "set": { "aspect_ratio": "1600" } },
         { "label": "16:9", "set": { "aspect_ratio": "1778" } },
-        { "label": "21:9", "set": { "aspect_ratio": "2333" } },
+        { "label": "21:9", "set": { "aspect_ratio": "2370" } },
         { "label": "32:9", "set": { "aspect_ratio": "3556" } }
       ],
       "defaults": { "aspect_ratio": "0" }
@@ -313,7 +313,7 @@
       "id": "clear_cache",
       "label": "Clear Shader Cache",
       "help": "Removes compiled shader caches; they will rebuild on next launch.",
-      "clear": "cache/shaders"
+      "clear": "cache"
     }
   ],
   "system": {

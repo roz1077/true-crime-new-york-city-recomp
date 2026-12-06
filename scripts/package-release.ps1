@@ -43,7 +43,7 @@ function Add-ReleaseFile([string]$File, [string]$Entry) {
     }
     $source = (Resolve-Path -LiteralPath $File).Path
     if ([IO.Path]::GetExtension($Entry) -in '.xbe', '.iso' -or
-        $Entry -match '(?i)(^|/)(generated|assets-pal)(/|$)') {
+        $Entry -match '(?i)(^|/)(generated|assets-pal(-eu)?)(/|$)') {
         throw "Refusing to package game-derived input: $Entry"
     }
     $zipEntry = $zip.CreateEntry($Entry, [IO.Compression.CompressionLevel]::Optimal)
@@ -123,12 +123,26 @@ if ($bundleFfx) {
         Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
     if (!$ffxLicence) { throw "AMD FidelityFX SDK licence not found in $ffxSdk" }
 }
-$cache = Join-Path $BuildDir 'CMakeCache.txt'
-$dlssSdk = if (Test-Path -LiteralPath $cache -PathType Leaf) {
-    $match = Select-String -LiteralPath $cache -Pattern '^TCNYC_DLSS_SDK:PATH=(.+)$' | Select-Object -First 1
-    if ($match) {
-        $value = $match.Matches[0].Groups[1].Value
-        if ([IO.Path]::IsPathRooted($value)) { $value } else { Join-Path $root $value }
+$getCachePath = {
+    param([string]$dir, [string]$var)
+    $c = Join-Path $dir 'CMakeCache.txt'
+    if (!(Test-Path -LiteralPath $c -PathType Leaf)) { return '' }
+    $m = Select-String -LiteralPath $c -Pattern "^${var}:PATH=(.*)$" | Select-Object -First 1
+    if (!$m) { return '' }
+    $v = $m.Matches[0].Groups[1].Value.Trim()
+    if (!$v) { return '' }
+    if ([IO.Path]::IsPathRooted($v)) { $v } else { Join-Path $root $v }
+}
+$dlssSdk = & $getCachePath $BuildDir 'TCNYC_DLSS_SDK'
+$dlssVkSdk = & $getCachePath $BuildDir 'TCNYC_DLSS_VK_SDK'
+foreach ($regionDir in @($PalBuildDir, $PalEuBuildDir)) {
+    $regionDlss = & $getCachePath $regionDir 'TCNYC_DLSS_SDK'
+    $regionDlssVk = & $getCachePath $regionDir 'TCNYC_DLSS_VK_SDK'
+    if ($regionDlss -ne $dlssSdk) {
+        throw "TCNYC_DLSS_SDK mismatch between $BuildDir ('$dlssSdk') and $regionDir ('$regionDlss'). Rebuild all regions with matching DLSS settings."
+    }
+    if ($regionDlssVk -ne $dlssVkSdk) {
+        throw "TCNYC_DLSS_VK_SDK mismatch between $BuildDir ('$dlssVkSdk') and $regionDir ('$regionDlssVk'). Rebuild all regions with matching DLSS settings."
     }
 }
 $bundleDlss = $dlssSdk -and (Test-Path -LiteralPath (Join-Path $dlssSdk 'include/nvsdk_ngx.h') -PathType Leaf)
@@ -292,7 +306,7 @@ try {
             Add-ReleaseFile $runtime "regions/$name"  # Windows loads these from the executable's own folder
         }
 
-        $buildText = "True Crime: New York City - Windows build`nVersion: $version`nGit: $git`nBuilt: $($entryTime.ToString('yyyy-MM-ddTHH:mm:ssZ'))`n"
+        $buildText = "NYC REEDux - Windows build`nVersion: $version`nGit: $git`nBuilt: $($entryTime.ToString('yyyy-MM-ddTHH:mm:ssZ'))`n"
         $buildEntry = $zip.CreateEntry('BUILD.txt')
         $buildEntry.LastWriteTime = $entryTime
         $buildEncoding = New-Object System.Text.UTF8Encoding($false)

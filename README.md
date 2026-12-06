@@ -7,10 +7,10 @@
 </p>
 
 <p align="center">
-  <a href="../../releases/tag/v0.9.2-beta.6.5"><img alt="Beta 6.5 release" height="20" src="https://img.shields.io/badge/release-v0.9.2--beta.6.5-blue"></a>
+  <a href="../../releases/tag/v1.0.0"><img alt="v1.0.0 release" height="20" src="https://img.shields.io/badge/release-v1.0.0-blue"></a>
   <img alt="Windows and Linux" height="20" src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-2ea44f">
   <a href="LICENSE"><img alt="MIT license" height="20" src="https://img.shields.io/badge/license-MIT-green"></a>
-  <img alt="Beta" height="20" src="https://img.shields.io/badge/status-beta-orange">
+  <img alt="Stable" height="20" src="https://img.shields.io/badge/status-stable-brightgreen">
 </p>
 
 <p align="center">
@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <a href="../../releases/tag/v0.9.2-beta.6.5"><strong>Download</strong></a> ·
+  <a href="../../releases/tag/v1.0.0"><strong>Download</strong></a> ·
   <a href="README-LINUX.md">Linux / SteamOS guide</a> ·
   <a href="#building-from-source">Build from source</a> ·
   <a href="../../issues">Report an issue</a>
@@ -29,7 +29,7 @@
 
 ## What is this?
 
-**NYC REEDux** is an unofficial native PC port of *True Crime: New York City* (US NTSC, with experimental European PAL support) from the original Xbox release. The game is statically recompiled to C++ and runs directly on **Windows (Direct3D 12)** and **Linux (Vulkan)** — no emulator and no Proton.
+**NYC REEDux** is an unofficial native PC port of *True Crime: New York City* (US NTSC and both European PAL discs) from the original Xbox release. The game is statically recompiled to C++ and runs directly on **Windows (Direct3D 12 and Vulkan)** and **Linux (Vulkan)** — no emulator and no Proton.
 
 The port adds a modern graphics menu, widescreen support, controller and raw mouse input, texture replacement, save durability fixes, and a native Linux/SteamOS build. It was created with [Xbox XBE Recomp](https://github.com/TGP482/XboxXBE-Recomp).
 
@@ -37,11 +37,12 @@ The port adds a modern graphics menu, widescreen support, controller and raw mou
 
 | | Windows | Linux / SteamOS |
 |---|---|---|
-| **Download** | [TrueCrimeNYC.zip](../../releases/tag/v0.9.2-beta.6.5) | [TrueCrimeNYC-linux-x86_64.tar.gz](../../releases/tag/v0.9.2-beta.6.5) |
-| **Install** | Extract, then put your game files in `assets/` | Extract, then put your game files in `assets/` |
+| **Download** | [TrueCrimeNYC.zip](../../releases/tag/v1.0.0) | [TrueCrimeNYC-linux-x86_64.tar.gz](../../releases/tag/v1.0.0) |
+| **Install** | Extract, then put your game files in `assets/` (or install via [RecompLauncher](https://recomplauncher.com/game/true-crime-new-york-city-recomp)) | Extract, then put your game files in `assets/` (or install via [RecompLauncher](https://recomplauncher.com/game/true-crime-new-york-city-recomp)) |
 | **Run** | `TrueCrimeNYC.exe` | `./TrueCrimeNYC` |
 | **Renderer** | Direct3D 12 (default) or Vulkan (`TCNYC_RENDERER=vulkan`) | Vulkan (leave Proton **off** in Steam) |
 
+- **RecompLauncher:** handles downloads, updates, first-launch preparation, settings, saves, and shader-cache management automatically on Windows and Linux (the built-in updater disables itself when launched from RecompLauncher).
 - **Windows and Linux launcher:** browse for your Xbox `.iso`, drop it onto the launcher, or choose **Use local assets** if the game is already in `assets/`. The launcher mounts your ISO from its current location and remembers it for the next launch. Open **Graphics** to set the display mode, resolution, render scale, upscaling and other options before starting.
 - **Windows Vulkan (experimental):** choose **Vulkan** under **Graphics > Renderer** in the launcher (or set `TCNYC_RENDERER=vulkan`) to use the Vulkan renderer instead of Direct3D 12. It uses the same FSR 4.1/3.1 DLLs with the `_vk` suffix and needs a Vulkan-capable driver.
 - **Linux:** `--assets <folder>` and `--iso <image>` also work. See the [Linux / SteamOS guide](README-LINUX.md) for SteamOS handheld steps and paths.
@@ -118,7 +119,7 @@ MSAA is off by default because it is the most demanding option; depth of field w
 | Shadow softness | Off, Soft or Softer shadow edges. Off by default. |
 | Stabilize night shadows | Smooths night shadow light transitions between the moon and street lamps so shadows don't pop in and out. Turn off for original Xbox behaviour. On by default. |
 | Depth of field | Distance blur for 3D scenes. On by default. |
-| Ambient occlusion | **Experimental.** GTAO contact shadows in corners and under objects, applied to world geometry only so lights, fog and effects keep their brightness. Off, Quarter, Half or Full resolution. Off by default. Vertical surfaces (walls, signs and billboards) keep half their AO, which softens the moving band edge there; floors, roads, props and characters keep all of theirs. Windows (D3D12) and Linux (Vulkan). |
+| Ambient occlusion | **Experimental.** GTAO contact shadows in corners and under objects, applied to world geometry only so lights, fog and effects keep their brightness. Off, Quarter, Half or Full resolution. Off by default. Works on both Direct3D 12 and Vulkan (Windows and Linux). |
 | Building seam fix | Experimental: gives detailed buildings priority over simplified city meshes. On by default. |
 | PC contrast | Softer shadow roll-off inspired by the PC version. On by default. |
 | Gamma | 50% to 250%: display gamma for dark scenes. 100% is unchanged and leaves the picture identical. |
@@ -128,7 +129,7 @@ MSAA is off by default because it is the most demanding option; depth of field w
 | HDR | Expands the finished frame's highlights for an HDR display. Off by default, and identical to normal output when off. On Windows it follows the system HDR switch without a restart. |
 | HDR paper white / peak / highlights | Brightness of normal white (nits), the brightest highlights (the display's reported peak, or 1000 nits), and how far lamps, neon and headlights are pushed above white. |
 | V-Sync / Frame limit | V-Sync on/off; 30 or 60 FPS. The game's timing is built for at most 60. |
-| Low latency | Windows: one frame waits for the display instead of three, so the controls respond sooner. Can lower the frame rate on a slow GPU. Off by default. |
+| Low latency | Direct3D 12 and Vulkan (Windows and Linux): one frame waits for the display instead of three, so the controls respond sooner. Can lower the frame rate on a slow GPU. Off by default. |
 | FPS counter | On or off. |
 | Texture replacement / dumping | Enable replacement packs; dump to PNG or DDS. |
 | Defaults / Close | Defaults resets every option (display changes still need Apply); Close saves and closes the menu. |
@@ -216,7 +217,7 @@ Everything in the F10 menu is saved to `settings.toml`: beside the executable on
 | `language` | `"english"` | Text and subtitles on the European Fr/Es/It disc: `"english"`, `"french"`, `"spanish"` or `"italian"`. Set it in `settings-pal.toml`; voices are always English, and the other discs ignore it. |
 | `prompt_style` | `0` | Button prompts: 0 automatic, 1 original Xbox, 2 Xbox, 3 PlayStation, 4 Steam Deck. |
 | `remove_cutscene_bars` | `false` | `true` hides the black bars above and below cutscenes and the title screen, showing the whole 3D picture. |
-| `[controls.keyboard]` | today's layout | Keys per action, e.g. `jump = ["Space", "G"]`; mouse buttons are `MouseLeft`, `MouseMiddle`, `MouseRight`, `Mouse4`, `Mouse5`. |
+| `[controls.keyboard]` | today's layout | Keys per action, e.g. `jump = ["Space", "G"]`, `toggle_hud = ["F8"]`; mouse buttons are `MouseLeft`, `MouseMiddle`, `MouseRight`, `Mouse4`, `Mouse5`. |
 | `[controls.controller]` | standard layout | The physical button for each console input, e.g. `A = "a"` (SDL names). |
 
 Rebinding is easiest from the launcher's Controls tab or the in-game menu (F10, Controls...); the
@@ -239,7 +240,7 @@ Browse to an ISO or enter the path to an extracted game folder. The launcher sho
 
 With the Fr/Es/It disc, pick French, Spanish or Italian text and subtitles under **Language** in the launcher (or set `language = "french"`, `"spanish"`, `"italian"` or `"english"` in `settings-pal.toml`). Voices are always in English. The US and other European PAL discs have English text only.
 
-Both European PAL versions are **experimental** in Beta 4: they have had less testing than the US version, so please report any problem with the log from `logs/`.
+Both European PAL versions are supported alongside the US NTSC release; if you encounter a region-specific problem, please report it with the log from `logs/`.
 
 Always start `TrueCrimeNYC.exe` (`./TrueCrimeNYC` on Linux), whichever disc you have. The two PAL game executables are in the `regions` folder; the launcher starts the one that matches your disc, so you never need to run them yourself.
 
@@ -277,11 +278,11 @@ sudo apt-get install build-essential cmake ninja-build pkg-config libvulkan-dev 
   wayland-protocols libdecor-0-dev libegl1-mesa-dev
 ```
 
-Ubuntu 24.04 has no `libsdl3-dev`; build SDL 3.4.16 (`release-3.4.16`) from source with `-DSDL_SHARED=OFF -DSDL_STATIC=ON` and install it first. `scripts/package-linux.sh build/linux dist` then makes the release tarball.
+Ubuntu 24.04 has no `libsdl3-dev`; build SDL 3.4.16 (`release-3.4.16`) from source with `-DSDL_SHARED=OFF -DSDL_STATIC=ON` and install it first. `scripts/package-linux.sh build/linux dist build/linux-pal build/linux-pal-eu` then makes the release tarball.
 
-## Beta notes
+## Notes & troubleshooting
 
-- This is beta software. Back up saves before trying new settings or builds.
+- Back up your saves (`hdd/`, `hdd-pal/`, `hdd-pal-eu/`) before upgrading or trying major settings changes.
 - The first launch compiles game code; later launches reuse the shader cache.
 - If the game reports missing assets, check that `assets/default.xbe` and its data folders are present and match this build.
 - Logs are written to `logs/` beside the executable. Windows settings are in `settings.toml` beside the executable; Linux paths are in the [Linux guide](README-LINUX.md#paths).

@@ -175,7 +175,7 @@ struct Graphics {
         const auto percent = [](uint32_t v) { return std::to_string(v) + "%"; };
         const auto multiple = [](uint32_t v) { return v ? std::to_string(v) + "x" : std::string("Off"); };
         const auto level = [](uint32_t v) {
-            constexpr const char *names[] = {"Original", "Sharper", "Sharpest"};
+            constexpr const char *names[] = {"Original", "High (1024x1024)", "Ultra (2048x2048)"};
             return std::string(names[v]);
         };
         const auto softness = [](uint32_t v) {
@@ -246,7 +246,7 @@ struct Graphics {
                    [](uint32_t v) { return v ? std::to_string(v) + "x" : std::string("Game default"); });
             ImGui::TableNextRow();
             Toggle("SMAA", "smaa", settings.smaa);
-            Toggle("Temporal AA (experimental)", "taa", settings.taa);
+            Toggle("Temporal AA", "taa", settings.taa);
             ImGui::EndTable();
         }
         if (settings.upscaler >= kFsr3 && !TemporalScale(settings.render_percent))
@@ -1338,7 +1338,7 @@ bool DrawLauncher(SDL_Window *window, SDL_Renderer *renderer, float scale, app::
                     // this is a child process; on Linux execv replaces this image.
                     // Either way, a launcher shutdown fault cannot stop the game.
                     const bool same_region = app::BuildRegion() == detected.region;
-                    started = same_region ? LaunchGame(detected, app::Instance()) : LaunchPal(detected);
+                    started = same_region ? LaunchGame(detected, app::Instance()) : LaunchPal(detected, false, app::Instance());
                     if (!started) {
                         notice = "Could not start the game. Extract the complete release and try again.";
                         error = true;

@@ -1,15 +1,10 @@
-// Native Linux renderer: Vulkan implementation of gpu::Backend. This is the
-// default renderer; TCNYC_RENDERER=software keeps the CPU reference path for
-// debugging and CI.
+// Vulkan implementation of gpu::Backend (Linux default; optional on Windows).
+// TCNYC_RENDERER=software keeps the CPU reference path for debugging and CI.
 //
-// Stage: real GPU draws - vertex/index/uniform upload, runtime HLSL -> SPIR-V with
-// shaderc, the title's render targets as Vulkan images with guest-memory readback,
-// decoded console textures, gamma-correct present and the ImGui Graphics overlay.
-//
-// Deliberate v1 limits:
-//  - render scale 1 and no MSAA/SMAA/bloom/DOF (the shared settings still store them)
-//  - points/lines use native topologies (no console pixel geometry shader)
-//  - occlusion queries stay pending, as the headless backend leaves them
+// Features: vertex/index/uniform upload, runtime HLSL -> SPIR-V with shaderc,
+// render targets with guest-memory readback, MSAA/SMAA/TAA, FSR 3.1/4.1 and
+// optional DLSS, GTAO/SSAO, bloom, DOF, HDR, occlusion queries, and the ImGui
+// Graphics overlay.
 #include <algorithm>
 #include "core/dev_env.h"
 #include "core/diag.h"
@@ -526,6 +521,36 @@ struct DeferredDraw {
     uint32_t zfunc = 0;
     bool receiver = false;  // the receiver pipeline reads t4
     int32_t plain = -1;     // receivers: index of the DeferredPlain to draw with when no AO set exists
+    int32_t int_sh_batch = -1;  // >= 0: deferred interior shadow pass index into deferred_int_sh_
+    Target* rt = nullptr;
+    Target* ds = nullptr;
+};
+
+struct IntShadowDraw {
+    VkPipeline depth_pipe = VK_NULL_HANDLE;
+    VkPipeline recv_pipe = VK_NULL_HANDLE;
+    VkDescriptorSet set = VK_NULL_HANDLE;
+    uint32_t offsets[3] = {};
+    uint32_t vb_count = 0;
+    uint32_t vbind[16] = {};
+    VkBuffer vbufs[16] = {};
+    VkDeviceSize voffs[16] = {};
+    VkBuffer ibuf = VK_NULL_HANDLE;
+    VkDeviceSize ioff = 0;
+    VkIndexType itype = VK_INDEX_TYPE_UINT16;
+    uint32_t index_count = 0;
+    uint32_t vertex_count = 0;
+    int32_t base_vertex = 0;
+    VkViewport vp{};
+    VkRect2D sc{};
+    float blend[4] = {};
+    uint32_t stencil = 0;
+    VkImage t0_image = VK_NULL_HANDLE;
+    bool has_depth = false;
+};
+
+struct DeferredIntShadow {
+    std::vector<IntShadowDraw> draws;
     Target* rt = nullptr;
     Target* ds = nullptr;
 };
@@ -969,7 +994,7 @@ private:
     // where is the caller, counted by line with TCNYC_PERF so the frequent flush reasons show
     void FlushDeferredScene(std::source_location where = std::source_location::current());
     void ReplayDeferred(const std::vector<DeferredDraw>& draws, const std::vector<DeferredPlain>& plain,
-                        VkDescriptorSet occlusion);
+                        const std::vector<DeferredIntShadow>& int_sh_batches, VkDescriptorSet occlusion);
     VkPipeline PlainPipeline(DeferredPlain p);
     void ResetDeferred(uint32_t ao_wanted);  // ao_wanted: the AO setting for the next frame
     bool CreateAoImage(AoImage& image, uint32_t w, uint32_t h, VkFormat format, uint32_t samples,
@@ -1471,34 +1496,19 @@ private:
     VkShaderModule int_sh_ps_ = VK_NULL_HANDLE;
     uint64_t int_sh_ps_hash_ = 0;
     std::unordered_map<uint64_t, VkShaderModule> int_sh_vs_;
-    struct IntShadowDraw {
-        VkPipeline depth_pipe = VK_NULL_HANDLE;
-        VkPipeline recv_pipe = VK_NULL_HANDLE;
-        VkDescriptorSet set = VK_NULL_HANDLE;
-        uint32_t offsets[3] = {};
-        uint32_t vb_count = 0;
-        uint32_t vbind[16] = {};
-        VkBuffer vbufs[16] = {};
-        VkDeviceSize voffs[16] = {};
-        VkBuffer ibuf = VK_NULL_HANDLE;
-        VkDeviceSize ioff = 0;
-        VkIndexType itype = VK_INDEX_TYPE_UINT16;
-        uint32_t index_count = 0;
-        uint32_t vertex_count = 0;
-        int32_t base_vertex = 0;
-        VkViewport vp{};
-        VkRect2D sc{};
-        float blend[4] = {};
-        uint32_t stencil = 0;
-        bool has_depth = false;
-    };
     std::vector<IntShadowDraw> int_sh_draws_;
+    std::vector<DeferredIntShadow> deferred_int_sh_;
+    std::vector<AoImage> int_sh_snaps_;
+    uint32_t int_sh_snap_used_ = 0;
+    AoImage* int_sh_snap_ = nullptr;
     Target* int_sh_rt_ = nullptr;
     Target* int_sh_ds_ = nullptr;
     uint64_t int_sh_light_hash_ = 0;
     bool int_sh_flushing_ = false;
     bool EnsureInteriorShadowDepth();
     VkPipeline EnsureInteriorShadowDepthPipe(const PsoKey& k, const Assembled& a);
+    AoImage* SnapshotInteriorShadowTex(Tex* src);
+    void ExecuteInteriorShadowPass(const std::vector<IntShadowDraw>& draws, Target* rt, Target* ds);
     void FlushInteriorShadows();
 
     // NOOVERWRITE locks: a small ring of finished copies, delivered without waiting for the GPU
@@ -1887,6 +1897,7 @@ private:
         std::vector<Tex*> retired_borrowed, pack_textures_retired;
         std::vector<std::pair<VkBuffer, VkDeviceMemory>> late_retired, upload_retired, staging_pending;
         std::vector<VkPipeline> retired_ao_pipelines;
+        std::vector<AoImage> int_sh_snaps;
     } other_;
     uint64_t fence_serial_ = 0;   // the submit serial fence_ signals for
     bool other_pending_ = false;  // other_'s fences may still be unsignalled
@@ -4714,13 +4725,26 @@ void VulkanBackend::Shutdown() {
         DestroyAoImage(ao_half_);
         DestroyAoImage(ao_occ_);
         DestroyAoImage(ao_zero_);
-        if (int_sh_fb_) vkDestroyFramebuffer(device_, int_sh_fb_, nullptr);
-        if (int_sh_pass_) vkDestroyRenderPass(device_, int_sh_pass_, nullptr);
-        if (int_sh_ps_) vkDestroyShaderModule(device_, int_sh_ps_, nullptr);
+        if (int_sh_fb_) {
+            vkDestroyFramebuffer(device_, int_sh_fb_, nullptr);
+            int_sh_fb_ = VK_NULL_HANDLE;
+        }
+        if (int_sh_pass_) {
+            vkDestroyRenderPass(device_, int_sh_pass_, nullptr);
+            int_sh_pass_ = VK_NULL_HANDLE;
+        }
+        if (int_sh_ps_) {
+            vkDestroyShaderModule(device_, int_sh_ps_, nullptr);
+            int_sh_ps_ = VK_NULL_HANDLE;
+        }
         for (auto& [k, m] : int_sh_vs_)
             if (m) vkDestroyShaderModule(device_, m, nullptr);
         int_sh_vs_.clear();
         DestroyAoImage(int_sh_depth_);
+        for (AoImage& snap : int_sh_snaps_) DestroyAoImage(snap);
+        int_sh_snaps_.clear();
+        for (AoImage& snap : other_.int_sh_snaps) DestroyAoImage(snap);
+        other_.int_sh_snaps.clear();
         for (auto& [key, pass] : ao_passes_)
             if (pass) vkDestroyRenderPass(device_, pass, nullptr);
         ao_passes_.clear();
@@ -4797,6 +4821,7 @@ void VulkanBackend::SwapFrameSlots() {
     std::swap(upload_retired_, o.upload_retired);
     std::swap(staging_pending_, o.staging_pending);
     std::swap(retired_ao_pipelines_, o.retired_ao_pipelines);
+    std::swap(int_sh_snaps_, o.int_sh_snaps);
     other_pending_ = true;
     draw_batch_next_ = 0;
     query_reset_ = true;  // the slot's occlusion pool still holds the frame before last's queries
@@ -4895,6 +4920,8 @@ void VulkanBackend::ResetFrame() {
     upload_used_ = 0;
     draw_set_next_ = 0;
     draw_set_cache_.clear();
+    int_sh_snap_used_ = 0;
+    int_sh_snap_ = nullptr;
     // Present waits for submitted draws before resetting the frame, including
     // early returns through SceneWait. Keep samplers while a recording still
     // references them or a failed fence wait leaves completion uncertain.
@@ -5851,9 +5878,18 @@ bool VulkanBackend::EnsureAoZero(uint32_t w, uint32_t h) {
     if (ao_zero_.image) {
         EndRecord(true);
         DestroyAoImage(ao_zero_);
-        if (int_sh_fb_) vkDestroyFramebuffer(device_, int_sh_fb_, nullptr);
-        if (int_sh_pass_) vkDestroyRenderPass(device_, int_sh_pass_, nullptr);
-        if (int_sh_ps_) vkDestroyShaderModule(device_, int_sh_ps_, nullptr);
+        if (int_sh_fb_) {
+            vkDestroyFramebuffer(device_, int_sh_fb_, nullptr);
+            int_sh_fb_ = VK_NULL_HANDLE;
+        }
+        if (int_sh_pass_) {
+            vkDestroyRenderPass(device_, int_sh_pass_, nullptr);
+            int_sh_pass_ = VK_NULL_HANDLE;
+        }
+        if (int_sh_ps_) {
+            vkDestroyShaderModule(device_, int_sh_ps_, nullptr);
+            int_sh_ps_ = VK_NULL_HANDLE;
+        }
         for (auto& [k, m] : int_sh_vs_)
             if (m) vkDestroyShaderModule(device_, m, nullptr);
         int_sh_vs_.clear();
@@ -6283,11 +6319,17 @@ bool VulkanBackend::ReplayParallel(std::span<const DeferredDraw> draws, VkDescri
 }
 
 void VulkanBackend::ReplayDeferred(const std::vector<DeferredDraw>& draws, const std::vector<DeferredPlain>& plain,
-                                   VkDescriptorSet occlusion) {
+                                   const std::vector<DeferredIntShadow>& int_sh_batches, VkDescriptorSet occlusion) {
     size_t fallback = 0, skipped = 0;
     // dynamic state as last set in this replay; consecutive draws mostly share it
     const DeferredDraw* last = nullptr;
     for (const DeferredDraw& d : draws) {
+        if (d.int_sh_batch >= 0 && size_t(d.int_sh_batch) < int_sh_batches.size()) {
+            const DeferredIntShadow& batch = int_sh_batches[size_t(d.int_sh_batch)];
+            ExecuteInteriorShadowPass(batch.draws, batch.rt, batch.ds);
+            last = nullptr;
+            continue;
+        }
         if (!d.pipe) continue;
         VkPipeline pipe = d.pipe;
         // A receiver's AO pipeline reads set 1. Without an occlusion set (no AO image could be
@@ -6330,6 +6372,8 @@ void VulkanBackend::FlushDeferredScene(std::source_location where) {
     draws.swap(deferred_);
     std::vector<DeferredPlain> plain;
     plain.swap(deferred_plain_);
+    std::vector<DeferredIntShadow> int_sh_batches;
+    int_sh_batches.swap(deferred_int_sh_);
     deferred_read_targets_.clear();
     deferred_write_targets_.clear();
     deferred_read_images_.clear();
@@ -6529,7 +6573,9 @@ void VulkanBackend::FlushDeferredScene(std::source_location where) {
     }
 
     // Small batches rarely recover the cost of waking and joining the recording worker.
-    const bool parallel = draw_worker_.joinable() && draws.size() >= 256 && (occlusion || !receiver_draws);
+    // Batches containing deferred interior shadow passes run inline so each pass can switch render passes.
+    const bool parallel =
+        int_sh_batches.empty() && draw_worker_.joinable() && draws.size() >= 256 && (occlusion || !receiver_draws);
     BeginScenePass(rt, ds, parallel);
     if (parallel && pass_) {
         const bool replayed = ReplayParallel(draws, occlusion);
@@ -6537,10 +6583,10 @@ void VulkanBackend::FlushDeferredScene(std::source_location where) {
         FlushPass();
         if (!replayed) {
             BeginScenePass(rt, ds);
-            if (pass_) ReplayDeferred(draws, plain, occlusion);
+            if (pass_) ReplayDeferred(draws, plain, int_sh_batches, occlusion);
         }
     } else if (pass_ != VK_NULL_HANDLE) {
-        ReplayDeferred(draws, plain, occlusion);
+        ReplayDeferred(draws, plain, int_sh_batches, occlusion);
     } else {
         defer_abandoned_ = true;
         LOGE("vulkan: deferred replay could not reopen the scene pass; dropping %zu draw(s)", draws.size());
@@ -6655,14 +6701,39 @@ VkPipeline VulkanBackend::EnsureInteriorShadowDepthPipe(const PsoKey& k, const A
     return VK_NULL_HANDLE;
 }
 
-void VulkanBackend::FlushInteriorShadows() {
-    if (int_sh_draws_.empty() || int_sh_flushing_) return;
+AoImage* VulkanBackend::SnapshotInteriorShadowTex(Tex* src) {
+    if (!src || !src->image || !src->w || !src->h || src->format == VK_FORMAT_UNDEFINED) return nullptr;
+    constexpr uint32_t kMaxIntShadowSnaps = 32;
+    if (int_sh_snap_used_ >= kMaxIntShadowSnaps) return nullptr;
+    const uint32_t idx = int_sh_snap_used_++;
+    if (int_sh_snaps_.size() <= idx) int_sh_snaps_.resize(idx + 1);
+    AoImage& slot = int_sh_snaps_[idx];
+    if (!slot.image || slot.w != src->w || slot.h != src->h || slot.format != src->format) {
+        DestroyAoImage(slot);
+        if (!CreateAoImage(slot, src->w, src->h, src->format, 1,
+                           VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT)) {
+            slot = {};
+            return nullptr;
+        }
+    }
+    FlushPass();
+    BeginRecord();
+    Transition(src->image, src->layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, src->format);
+    Transition(slot.image, slot.layout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, slot.format);
+    VkImageCopy region{};
+    region.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    region.extent = {src->w, src->h, 1};
+    vkCmdCopyImage(cmd_, src->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, slot.image,
+                   VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+    Transition(src->image, src->layout, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, src->format);
+    Transition(slot.image, slot.layout, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, slot.format);
+    return &slot;
+}
+
+void VulkanBackend::ExecuteInteriorShadowPass(const std::vector<IntShadowDraw>& draws, Target* rt, Target* ds) {
+    if (draws.empty() || int_sh_flushing_) return;
     int_sh_flushing_ = true;
-    auto draws = std::move(int_sh_draws_);
-    int_sh_draws_.clear();
-    Target* rt = std::exchange(int_sh_rt_, nullptr);
-    Target* ds = std::exchange(int_sh_ds_, nullptr);
-    if (DeferredPending()) FlushDeferredScene();
 
     if (int_sh_depth_.image && int_sh_pass_ && int_sh_fb_ && rt && ds) {
         BeginRecord();
@@ -6755,9 +6826,37 @@ void VulkanBackend::FlushInteriorShadows() {
     int_sh_flushing_ = false;
 }
 
+void VulkanBackend::FlushInteriorShadows() {
+    if (int_sh_draws_.empty() || int_sh_flushing_) return;
+    auto draws = std::move(int_sh_draws_);
+    int_sh_draws_.clear();
+    Target* rt = std::exchange(int_sh_rt_, nullptr);
+    Target* ds = std::exchange(int_sh_ds_, nullptr);
+    AoImage* snap = std::exchange(int_sh_snap_, nullptr);
+    if (defer_scene_ && !defer_abandoned_ && DeferredPending() && rt && rt == defer_rt_ && ds == defer_ds_) {
+        const int32_t batch_idx = int32_t(deferred_int_sh_.size());
+        if (!snap) {
+            for (const IntShadowDraw& d : draws)
+                if (d.t0_image) deferred_read_images_.insert(d.t0_image);
+        }
+        deferred_int_sh_.push_back({std::move(draws), rt, ds});
+        DeferredDraw marker{};
+        marker.int_sh_batch = batch_idx;
+        marker.rt = rt;
+        marker.ds = ds;
+        deferred_.push_back(marker);
+        if (rt) deferred_write_targets_.insert(rt);
+        if (ds) deferred_write_targets_.insert(ds);
+        return;
+    }
+    if (DeferredPending()) FlushDeferredScene();
+    ExecuteInteriorShadowPass(draws, rt, ds);
+}
+
 void VulkanBackend::ResetDeferred(uint32_t ao_wanted) {
     deferred_.clear();
     deferred_plain_.clear();
+    deferred_int_sh_.clear();
     deferred_read_targets_.clear();
     deferred_write_targets_.clear();
     deferred_read_images_.clear();
@@ -10222,10 +10321,23 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
             drawn ? EnsureSampler(s, i, info[size_t(i)], clamp_samplers, drawn->levels, shadow_border[size_t(i)])
                   : white_sampler_;
     }
-    if (use_int_shadow && int_sh_depth_.view) {
-        key.views[1] = int_sh_depth_.view;
-        key.layouts[1] = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-        key.samplers[1] = white_sampler_;
+    if (use_int_shadow) {
+        Tex* drawn0 = tex[0] && tex[0]->swap ? tex[0]->swap : tex[0];
+        if (int_sh_draws_.empty()) {
+            int_sh_snap_ = (defer_scene_ && !defer_abandoned_ && DeferredPending() && rt == defer_rt_ &&
+                            ds == defer_ds_ && drawn0)
+                               ? SnapshotInteriorShadowTex(drawn0)
+                               : nullptr;
+        }
+        if (int_sh_snap_) {
+            key.views[0] = int_sh_snap_->view;
+            key.layouts[0] = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        }
+        if (int_sh_depth_.view) {
+            key.views[1] = int_sh_depth_.view;
+            key.layouts[1] = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            key.samplers[1] = white_sampler_;
+        }
     }
     splits.At("samplers and image infos");
     const uint64_t set_key = Hash(&key, sizeof(key));
@@ -10361,6 +10473,8 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
         d.sc = sc;
         std::memcpy(d.blend, blend_color, sizeof(d.blend));
         d.stencil = stencil_ref;
+        Tex* drawn0 = tex[0] && tex[0]->swap ? tex[0]->swap : tex[0];
+        d.t0_image = drawn0 ? drawn0->image : VK_NULL_HANDLE;
         if (int_sh_draws_.size() == 1) {
             int_sh_rt_ = rt;
             int_sh_ds_ = ds;
@@ -10638,6 +10752,7 @@ void VulkanBackend::RecordLate(uint32_t data) {
 }
 
 void VulkanBackend::Flush() {
+    if (!int_sh_draws_.empty()) FlushInteriorShadows();
     FlushPass();
     EndRecord(true);
     if (device_) vkDeviceWaitIdle(device_);
@@ -12349,7 +12464,8 @@ void VulkanBackend::Present(const Surface& front) {
     shadow_spacing_ = ShadowSpacing(snapshot.shadow_softness);
     shadow_px_ = snapshot.shadow_resolution >= 2 ? 2048u : snapshot.shadow_resolution == 1 ? 1024u : 0u;
     shadow_soft_ = snapshot.shadow_softness >= 2 ? 1.5f : snapshot.shadow_softness == 1 ? 0.75f : 0.0f;
-    if (snapshot.vsync != vsync_ || snapshot.hdr != hdr_setting_ ||
+    const bool display_changed = gpu::g_display_changed.exchange(false);
+    if (display_changed || snapshot.vsync != vsync_ || snapshot.hdr != hdr_setting_ ||
         (!present_wait_ && snapshot.low_latency != swap_low_latency_)) {
         vkDeviceWaitIdle(device_);
         if (!CreateSwapchain()) return;

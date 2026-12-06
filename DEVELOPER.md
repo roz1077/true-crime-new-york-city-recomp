@@ -248,7 +248,7 @@ tuning switches need a developer build (`build-dev.bat`); release builds ignore 
 | `TCNYC_AO_RADIUS=N` | AO contact radius (default 0.75; lower keeps bands off flat walls). |
 | `TCNYC_AO_STRENGTH=N` | AO strength (default 1.0; lower reduces band contrast). |
 | `TCNYC_AO_FLATS=0` | Turn off the vertical-surface AO reduction (walls, signs and billboards otherwise keep only `TCNYC_AO_WALL` of their AO). |
-| `TCNYC_AO_WALL=N` | Fraction of AO kept on vertical surfaces (default 0.5; 0 hides it, 1 restores the old look). |
+| `TCNYC_AO_WALL=N` | Fraction of AO kept on vertical surfaces (default 1.0; 0 hides it, 0.5 halves it). |
 | `XBE_D3D12_DEBUG=1` | Windows: the Direct3D 12 debug layer (needs the Windows "Graphics Tools" optional feature). |
 
 ## Reporting a problem

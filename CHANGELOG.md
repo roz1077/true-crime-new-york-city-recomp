@@ -1,5 +1,32 @@
 # Changelog
 
+## 1.0.0 (2026-12-06)
+
+**NYC REEDux 1.0.0** graduates out of beta as a full native Windows (Direct3D 12 & Vulkan) and Linux/SteamOS (Vulkan) port of *True Crime: New York City* supporting US NTSC and both European PAL releases.
+
+### Branding, Launcher & RecompLauncher
+
+- **Rebranded to NYC REEDux.** Updated the banner artwork, application icon, window titles, package metadata, and documentation to **NYC REEDux**.
+- **RecompLauncher integration & `DataDir` support.** Added `recomplauncher.json` for US NTSC, European PAL, and European PAL (Fr/Es/It), headless `--prepare` and `--game-source` support, unified `DataDir` redirection for saves, settings, logs, crash dumps, custom music, textures, and shader caches across Windows and Linux, and automatic disabling of the built-in updater when managed by RecompLauncher.
+- **PAL / PAL-EU RecompLauncher & multi-instance parity.** Unified `settings.toml` loading for NTSC, PAL, and PAL-EU under `RECOMPLAUNCHER_DATA`, fixed the 21:9 aspect ratio preset (`2370`) and `Clear Shader Cache` action to clear both Direct3D 12 and Vulkan caches, checked `--prepare` marker writes on Windows, included `TrueCrimeNYCPALEU.exe` in shared-compiler checks, and forwarded `--instance` to PAL builds.
+- **UI & documentation polish.** Aligned Graphics menu/launcher labels (removing stale "experimental" tags on TAA and FSR 3.1/4.1, matching shadow resolution labels), updated `README.md`, `README-LINUX.md`, and `DEVELOPER.md` for 1.0.0, and added DLSS SDK parity checks across NTSC, PAL, and PAL-EU release packaging.
+
+### Graphics & Rendering
+
+- **Fixed axis-aligned particle depth (original Xbox bug).** Mode-0 axis-aligned particle quads (such as blinking subway light coronas) omitted reversed-Z inversion (`1.0 - ndc_z`) in the original Xbox release, pushing distant particles to the near plane and drawing them straight through walls and characters. Fixed across NTSC, PAL, and PAL-EU (`XBE_PARTICLE_DEPTH_FIX=0` restores original behaviour in developer builds).
+- **Cutout-before-glass translucent sorting.** Split translucent scene rendering so depth-writing 2-pass opaque-alpha cutouts draw and write depth before semi-transparent glass (such as display cabinets), additive, multiplicative, and fading objects across NTSC, PAL, and PAL-EU (`TCNYC_CUTOUT_BEFORE_GLASS=0` restores original ordering in developer builds).
+- **Deferred interior shadows (Direct3D 12 & Vulkan).** Interior projective shadow passes now queue in-order into the deferred scene with a per-frame silhouette texture snapshot on both Direct3D 12 and Vulkan, preventing light switches in multi-light interiors from splitting the deferred scene and re-running full-screen GTAO multiple times per frame.
+- **Reversed-Z & near/far depth-edge clamping.** Clamped tiny floating-point overshoots at the depth clip boundary (`q.z` in `[1.0, 1.0001]` and reversed-Z `rz` in `[-1e-4 * w, 0]`) and matched D3D12 `DepthClipEnable` to depth-test state so geometry at the far/near clip edge does not drop out.
+- **Windows Vulkan live HDR toggle parity.** Vulkan now handles `WM_DISPLAYCHANGE` (`g_display_changed`) when toggling Windows HDR without requiring a restart, matching Direct3D 12.
+
+### Gameplay, Audio & Stability
+
+- **60 FPS fixed-angle & scripted camera timing.** Recognized fixed-angle gameplay and in-engine scripted cameras (such as the subway train and climbing wall cameras where look input is disabled while tracking a live pawn) so 60 FPS timing stays active across NTSC, PAL, and PAL-EU.
+- **60 FPS scripted NPC rule scheduler cadence.** Scaled the script rule clock (`sub_000FC910`) by `world_step / 2` so scripted NPC rule periods run at 30 Hz cadence instead of 2x speed at 60 FPS, fixing shortened catch-up taunt windows and doubled hurdle-jump polling (such as *Sour Candy*).
+- **60 FPS NPC jump cooldown.** Held the 40-tick NPC jump cooldown (`sub_00195400`) on odd simulation ticks at 60 FPS so it completes in the original `1.33 s` instead of `0.67 s` across NTSC, PAL, and PAL-EU.
+- **DirectSound DSP locking, headroom & status fixes.** Held the mixer lock across DSP execution and headroom reads during audio mix render to prevent races/glitches; kept intermediate DSP summing linear (`[-8, 8]` with `std::isfinite` NaN/runaway guard) so multi-voice interiors don't hard-clip before the output soft limiter; cleared stale voice ear delay history and paused state on `Play`; and reported accurate `DSBSTATUS_PAUSED`, `DSSTREAMSTATUS_PLAYING`, and `DSSTREAMSTATUS_PAUSED` flags in `GetStatus`.
+- **Linux thread-safety & Windows crash-handler hardening.** Aligned Linux `Settings` snapshot and save reads with Windows `std::atomic_ref` loads, pre-created `CrashDumps/` at startup to avoid heap allocations inside the Windows SEH exception filter, and gated Linux F3 frame-trace logging on active tracing.
+
 ## 0.9.2.6.5 - Beta 6.5 (2026-12-04)
 
 ### Streets, Vehicles & Gameplay
