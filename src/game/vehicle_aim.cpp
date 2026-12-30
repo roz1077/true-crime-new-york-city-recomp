@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -40,6 +41,18 @@ constexpr uint32_t kRayResultBytes = 0x110u;
 thread_local bool g_in_player_bullet_raycast = false;
 thread_local bool g_in_player_bullet_flight = false;
 thread_local bool g_in_raycast_retry = false;
+
+struct ReticleVehiclePart {
+    uint32_t veh = 0u;
+    uint32_t part = 0u;
+    int64_t time_ms = 0;
+};
+thread_local ReticleVehiclePart g_reticle_vehicle_part{};
+
+int64_t NowMs() {
+    using namespace std::chrono;
+    return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
+}
 
 bool FixEnabled() {
     static const bool enabled = [] {
@@ -293,6 +306,25 @@ void FindClosestOccupantToRay(uint32_t first_child, const float parent_mat[16], 
     }
 }
 
+bool ComputeNodeWorldMatrix(uint32_t node, uint8_t *base, float out_mat[16]) {
+    uint32_t chain[5] = {};
+    int count = 0;
+    for (uint32_t cur = node; cur != 0u && count < 5; ++count) {
+        if (!mem::IsCommitted(cur) || !mem::IsCommitted(cur + 0x80u)) return false;
+        chain[count] = cur;
+        cur = X86_MEM32(cur + 0x28u);
+    }
+    if (count == 0) return false;
+    std::memcpy(out_mat, base + chain[count - 1] + 0x40u, sizeof(float) * 16u);
+    for (int i = count - 2; i >= 0; --i) {
+        float local_mat[16], next_mat[16];
+        std::memcpy(local_mat, base + chain[i] + 0x40u, sizeof(local_mat));
+        MulMat4x3(out_mat, local_mat, next_mat);
+        std::memcpy(out_mat, next_mat, sizeof(next_mat));
+    }
+    return true;
+}
+
 uint32_t FindCharacterAncestor(uint32_t node, uint32_t stop_parent, uint8_t *base) {
     uint32_t cur = node;
     for (int hop = 0; hop < 4 && cur != 0u && cur != stop_parent; ++hop) {
@@ -368,8 +400,25 @@ X86_FUNC(sub_001547D0) {
     }
     // Crosshair / weapon aiming raycast: resolve through vehicle shells/glass to occupants
     // so the 3D aim point and gun muzzle target the driver/passenger rather than the windshield.
-    ScopedFlag scope(g_in_player_bullet_raycast, true);
-    __imp__sub_001547D0(ctx, base);
+    const uint32_t out_child_ptr = ctx.edi;
+    {
+        ScopedFlag scope(g_in_player_bullet_raycast, true);
+        __imp__sub_001547D0(ctx, base);
+    }
+    // In Precision Aim (out_child_ptr != 0), sub_001547D0 returns hit_parent in EAX and
+    // writes hit_child to *EDI. Remember when the reticle is directly on a non-character
+    // vehicle sub-part (such as a tire) so the subsequent weapon-muzzle bullet ray does not
+    // get eaten by the surrounding wheel arch / fender hull before reaching that tire.
+    if (out_child_ptr && mem::IsCommitted(out_child_ptr) && mem::IsCommitted(out_child_ptr + 4u)) {
+        const uint32_t hit_parent = ctx.eax;
+        const uint32_t hit_child = X86_MEM32(out_child_ptr);
+        if (hit_parent && hit_child && hit_child != hit_parent && mem::IsCommitted(hit_parent + 0x1Cu) &&
+            X86_MEM8(hit_parent + 0x18u) == 2u && FindCharacterAncestor(hit_child, hit_parent, base) == 0u) {
+            g_reticle_vehicle_part = {hit_parent, hit_child, NowMs()};
+        } else {
+            g_reticle_vehicle_part = {};
+        }
+    }
 }
 
 X86_EXTERN_FUNC(__imp__sub_002168C0);
@@ -406,6 +455,107 @@ X86_FUNC(sub_002169E0) {
     std::memcpy(saved_result, base + ray_result, sizeof(saved_result));
     const X86Context saved_ctx = ctx;
 
+    // Run the normal vehicle hull/part raycast first so we know where the ray actually
+    // enters the vehicle (e.g. tire/bumper/lower door vs windshield/window/open cabin).
+    __imp__sub_002169E0(ctx, base);
+    const bool veh_hit = (ctx.eax & 0xFFu) != 0u;
+    uint8_t v_slot = 0u;
+    uint32_t v_child = 0u;
+    if (veh_hit) {
+        v_slot = X86_MEM8(ray_result + 0xFCu);
+        v_child = X86_MEM32(ray_result + (v_slot ? 0xF0u : 0xF4u));
+        if (v_child && FindCharacterAncestor(v_child, obj, base) != 0u) {
+            return;
+        }
+    }
+    uint8_t veh_result[kRayResultBytes];
+    std::memcpy(veh_result, base + ray_result, sizeof(veh_result));
+    const X86Context veh_ctx = ctx;
+    float veh_hit_pos[3] = {0.0f, 0.0f, 0.0f};
+    if (veh_hit) ReadRayHitPos(ray_result, base, veh_hit_pos);
+
+    // If Precision Aim's reticle is currently locked onto a non-character sub-part of this
+    // vehicle (e.g. a tire — blue reticle), a bullet from the lower/offset weapon muzzle can
+    // clip the wheel arch / fender hull just before the tire and truncate in sub_002169E0.
+    // Re-test the vehicle's children against the untruncated ray (and fall back to tight
+    // proximity to that exact targeted part) so tire shots register reliably.
+    const bool has_reticle_part = g_in_player_bullet_flight && g_reticle_vehicle_part.veh == obj &&
+                                  g_reticle_vehicle_part.part != 0u &&
+                                  (NowMs() - g_reticle_vehicle_part.time_ms) <= 300;
+    if (has_reticle_part) {
+        if (veh_hit && v_child == g_reticle_vehicle_part.part) {
+            return;
+        }
+        std::memcpy(base + ray_result, saved_result, sizeof(saved_result));
+        ctx = saved_ctx;
+        X86_PUSH32(flags);
+        X86_PUSH32(ray_end_ptr);
+        X86_PUSH32(ray_start_ptr);
+        X86_PUSH32(obj + 0x40u);
+        X86_PUSH32(obj);
+        X86_PUSH32(0u);
+        ctx.ecx = ray_result;
+        __imp__sub_002168C0(ctx, base);
+        if ((ctx.eax & 0xFFu) != 0u) {
+            const uint8_t p_slot = X86_MEM8(ray_result + 0xFCu);
+            const uint32_t p_child = X86_MEM32(ray_result + (p_slot ? 0xF0u : 0xF4u));
+            if (p_child == g_reticle_vehicle_part.part) {
+                X86_MEM32(ray_result + (p_slot ? 0xE8u : 0xECu)) = obj;
+                ctx.ebx = saved_ctx.ebx;
+                ctx.esi = saved_ctx.esi;
+                ctx.edi = saved_ctx.edi;
+                ctx.ebp = saved_ctx.ebp;
+                ctx.esp = saved_ctx.esp + 20u;
+                ctx.eax = (saved_ctx.eax & 0xFFFFFF00u) | 1u;
+                if (Tracing()) {
+                    static std::atomic<uint32_t> tire_logs{0};
+                    if (tire_logs.fetch_add(1, std::memory_order_relaxed) < 20) {
+                        LOGR("vehicle_aim: PART DIRECT veh=0x%08X part=0x%08X", obj, p_child);
+                    }
+                }
+                return;
+            }
+        }
+        // Restore hull hit and check tight proximity to the targeted tire/sub-part.
+        std::memcpy(base + ray_result, veh_result, sizeof(veh_result));
+        ctx = veh_ctx;
+        if (veh_hit && mem::IsCommitted(obj + 0x80u) && mem::IsCommitted(ray_start_ptr + 12u) &&
+            mem::IsCommitted(ray_end_ptr + 12u)) {
+            float veh_mat[16], part_mat[16];
+            std::memcpy(veh_mat, base + obj + 0x40u, sizeof(veh_mat));
+            size_t part_visited = 0;
+            if (FindNodeWorldMatrix(X86_MEM32(obj + 0x24u), veh_mat, g_reticle_vehicle_part.part, base, 0,
+                                    part_visited, part_mat)) {
+                const float p[3] = {part_mat[12], part_mat[13], part_mat[14]};
+                float ray_a[3], ray_b[3], closest[3];
+                std::memcpy(ray_a, base + ray_start_ptr, sizeof(ray_a));
+                std::memcpy(ray_b, base + ray_end_ptr, sizeof(ray_b));
+                float t_part = 0.0f;
+                const float d2 = DistSqPointToSegment(p, ray_a, ray_b, closest, t_part);
+                const float hx = veh_hit_pos[0] - p[0];
+                const float hy = veh_hit_pos[1] - p[1];
+                const float hz = veh_hit_pos[2] - p[2];
+                const float h2 = hx * hx + hy * hy + hz * hz;
+                if (d2 <= 0.45f * 0.45f && h2 <= 0.85f * 0.85f) {
+                    X86_MEM32(ray_result + (v_slot ? 0xE8u : 0xECu)) = obj;
+                    X86_MEM32(ray_result + (v_slot ? 0xF0u : 0xF4u)) = g_reticle_vehicle_part.part;
+                    if (Tracing()) {
+                        static std::atomic<uint32_t> tire_prox_logs{0};
+                        if (tire_prox_logs.fetch_add(1, std::memory_order_relaxed) < 20) {
+                            LOGR("vehicle_aim: PART PROX veh=0x%08X part=0x%08X d2=%.3f h2=%.3f", obj,
+                                 g_reticle_vehicle_part.part, d2, h2);
+                        }
+                    }
+                    return;
+                }
+            }
+        }
+    }
+
+    // Restore pre-call state and test vehicle character occupants against the untruncated ray.
+    std::memcpy(base + ray_result, saved_result, sizeof(saved_result));
+    ctx = saved_ctx;
+
     FlagRestore restores[96];
     size_t restore_count = 0;
     size_t visited = 0;
@@ -432,8 +582,9 @@ X86_FUNC(sub_002169E0) {
     float dbg_veh_y = 0.0f, dbg_char_y = 0.0f, dbg_min_y = 0.0f, dbg_head_y = 0.0f, dbg_hit_y = 0.0f;
     bool dbg_rejected = false;
     if (char_obj && mem::IsCommitted(obj + 0x80u)) {
-        // Reject direct through-hull bone hits on the occupant's lower half (legs/hips/lower torso
-        // behind the metal car door/body) so only upper-body/window-height shots penetrate to the occupant.
+        // Reject through-hull bone hits on the occupant's lower half OR any ray whose entry
+        // point on the vehicle (e.g. tire, wheel well, bumper, lower door) is below cabin
+        // window height. Never disable the floor check when aiming downward (e.g. at tires).
         float veh_mat[16], char_mat[16];
         std::memcpy(veh_mat, base + obj + 0x40u, sizeof(veh_mat));
         dbg_veh_y = veh_mat[13];
@@ -443,16 +594,14 @@ X86_FUNC(sub_002169E0) {
             ComputeCharacterUpperBodyBounds(char_obj, char_mat, base, dbg_min_y, dbg_head_y);
             float hit_pos[3];
             ReadRayHitPos(ray_result, base, hit_pos);
-            // For exact bone hits (no proximity bubble), allow torso/chest bones down to
-            // char_y - 0.22 m (blocking hip/leg hits through lower metal doors/grilles while
-            // keeping chest hits on cars and trucks), and allow deeper hits when shooting
-            // downward into the cabin from above the window sill.
-            const float direct_min_y = char_mat[13] - 0.12f;
             const float ray_a_y = X86_MEMF32(ray_start_ptr + 4u);
             const float ray_b_y = X86_MEMF32(ray_end_ptr + 4u);
             const bool shooting_down_into_cabin = (ray_a_y > char_mat[13] + 0.10f) && (ray_b_y < ray_a_y);
+            const float eff_min_y = shooting_down_into_cabin ? (char_mat[13] - 0.12f) : dbg_min_y;
             dbg_hit_y = hit_pos[1];
-            if (!shooting_down_into_cabin && std::isfinite(hit_pos[1]) && hit_pos[1] < direct_min_y) {
+            const bool low_occ_hit = std::isfinite(hit_pos[1]) && hit_pos[1] < eff_min_y;
+            const bool low_veh_entry = veh_hit && std::isfinite(veh_hit_pos[1]) && veh_hit_pos[1] < eff_min_y;
+            if (low_occ_hit || low_veh_entry) {
                 char_obj = 0u;
                 dbg_rejected = true;
             }
@@ -461,8 +610,8 @@ X86_FUNC(sub_002169E0) {
     if (dbg_rejected && g_in_player_bullet_flight && Tracing()) {
         static std::atomic<uint32_t> rej_logs{0};
         if (rej_logs.fetch_add(1, std::memory_order_relaxed) < 20) {
-            LOGR("vehicle_aim: REJECT lower direct veh_y=%.2f char_y=%.2f min_y=%.2f head_y=%.2f hit_y=%.2f",
-                 dbg_veh_y, dbg_char_y, dbg_min_y, dbg_head_y, dbg_hit_y);
+            LOGR("vehicle_aim: REJECT lower direct veh_y=%.2f char_y=%.2f min_y=%.2f head_y=%.2f hit_y=%.2f veh_hit_y=%.2f",
+                 dbg_veh_y, dbg_char_y, dbg_min_y, dbg_head_y, dbg_hit_y, veh_hit_pos[1]);
         }
     }
     if (char_obj) {
@@ -488,23 +637,20 @@ X86_FUNC(sub_002169E0) {
         return;
     }
 
-    // No direct bone hit: restore ray result & context, then run the normal vehicle hull test.
-    std::memcpy(base + ray_result, saved_result, sizeof(saved_result));
-    ctx = saved_ctx;
-    __imp__sub_002169E0(ctx, base);
+    // No valid direct occupant hit: restore the normal vehicle hull/tire raycast result.
+    std::memcpy(base + ray_result, veh_result, sizeof(veh_result));
+    ctx = veh_ctx;
 
     // For player bullets that hit a vehicle hull at window height, if the bullet segment passed
     // within 0.22 m of a living non-player occupant's upper chest/head, redirect the hit to that
     // occupant while keeping lower door, hood, trunk, roof, and tire shots on the vehicle.
-    const bool hull_hit = (ctx.eax & 0xFFu) != 0u;
-    if (g_in_player_bullet_flight && hull_hit && mem::IsCommitted(obj + 0x80u) &&
+    if (g_in_player_bullet_flight && veh_hit && mem::IsCommitted(obj + 0x80u) &&
         mem::IsCommitted(ray_start_ptr + 12u) && mem::IsCommitted(ray_end_ptr + 12u)) {
         const uint32_t player = mem::IsCommitted(kPlayer) ? X86_MEM32(kPlayer) : 0u;
-        float veh_mat[16], ray_a[3], ray_b[3], veh_hit_pos[3];
+        float veh_mat[16], ray_a[3], ray_b[3];
         std::memcpy(veh_mat, base + obj + 0x40u, sizeof(veh_mat));
         std::memcpy(ray_a, base + ray_start_ptr, sizeof(ray_a));
         std::memcpy(ray_b, base + ray_end_ptr, sizeof(ray_b));
-        ReadRayHitPos(ray_result, base, veh_hit_pos);
         ProxHit best;
         best.dist2 = 0.22f * 0.22f;
         size_t prox_visited = 0;
@@ -606,13 +752,15 @@ X86_FUNC(sub_001462B0) {
         if (retry_char) {
             float char_pos[3];
             ReadRayHitPos(ray_result, base, char_pos);
-            bool above_sill = true;
-            if (mem::IsCommitted(retry_char + 0x80u) && std::isfinite(char_pos[1])) {
-                float char_mat[16];
-                std::memcpy(char_mat, base + retry_char + 0x40u, sizeof(char_mat));
+            bool above_sill = false;
+            float char_mat[16];
+            if (ComputeNodeWorldMatrix(retry_char, base, char_mat) && std::isfinite(char_pos[1]) &&
+                std::isfinite(veh_pos[1])) {
                 float min_upper_y = 0.0f, head_y = 0.0f;
                 ComputeCharacterUpperBodyBounds(retry_char, char_mat, base, min_upper_y, head_y);
-                above_sill = (char_pos[1] >= min_upper_y);
+                // Both the occupant hit and the initial vehicle entry point must be at or above
+                // window sill height so shots into tires, bumpers, or lower doors never steal hits.
+                above_sill = (char_pos[1] >= min_upper_y) && (veh_pos[1] >= min_upper_y);
             }
             const float dx = char_pos[0] - veh_pos[0];
             const float dy = char_pos[1] - veh_pos[1];

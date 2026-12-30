@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.0.6 (2026-12-31)
+
+### Input & Controllers (Windows & Linux, All Regions)
+
+- **Fixed controllers stopping after the title screen with virtual drivers (e.g., Sunshine / ViGEmBus) installed.**
+  - Automatically promotes a controller on ports 2–4 into port 1 on a fresh digital button press edge when port 1 has no button pressed (e.g. empty or occupied by an idle virtual gamepad), ignoring analog axes so resting pedals, throttles, or drifting secondary devices cannot steal port 1, and refreshes controller prompt glyphs immediately.
+  - Ignores zero-delta raw mouse packets (`dx == 0 && dy == 0 && wheel == 0`) in `ApplyMouseDelta()` so virtual mouse keepalives do not suppress gamepad input.
+
+### Gameplay & Precision Aim (All Regions)
+
+- **Fixed Precision Aim tire shots hitting passengers instead of tires.** Updated the vehicle-occupant raycast hook (`sub_002169E0` / `sub_001462B0` across US NTSC, PAL, PAL-EU, and PAL-DE) to test the vehicle first, enforce the cabin window-sill height floor even when aiming downward, compute true world-space matrices for child occupants, and gate retries on the vehicle entry height so shots into tires, bumpers, or lower doors never steal hits onto seated passengers.
+- **Improved Precision Aim blue-reticle tire hit registration.** Tracked non-character vehicle sub-parts (such as tires) targeted by the Precision Aim camera raycast (`sub_001547D0`) so weapon-muzzle bullets aimed at a blue-reticle tire are not truncated by the surrounding wheel arch / fender hull before reaching the tire.
+
 ## 1.0.5 (2026-12-20)
 
 ### Graphics & Rendering (All Regions, Direct3D 12 & Vulkan)

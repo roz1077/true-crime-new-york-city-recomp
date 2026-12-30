@@ -932,6 +932,9 @@ void SetLockOnStick(int16_t x, int16_t y) {
 void ApplyMouseDelta(int dx, int dy, int wheel) {
     // the menu moves the pointer, not the camera: do not queue that motion
     if (g_ui_active.load(std::memory_order_relaxed)) return;
+    // Ignore zero-delta packets (e.g. button-up or virtual mouse keepalives from
+    // remote/streaming drivers) so they do not stamp g_aim_at and suppress pads.
+    if (dx == 0 && dy == 0 && wheel == 0) return;
     std::lock_guard lock(g_mouse_lock);
     if (wheel) g_wheel_steps = std::clamp(g_wheel_steps + wheel, -8, 8);
     // the stick path keeps its small clamp
@@ -1061,31 +1064,89 @@ void Init() {
     }
 }
 
+namespace {
+
+Pad ReadGamepad(SDL_Gamepad* pad, const PadBinding (&bindings)[kPadBindingCount]) {
+    Pad out;
+    if (!pad) return out;
+    out.connected = true;
+    for (const auto& binding : bindings) {
+        // 0 to 32767 into 0 to 255
+        const uint8_t value =
+            binding.source & kPadAxis
+                ? uint8_t(std::max<int>(SDL_GetGamepadAxis(pad, SDL_GamepadAxis(binding.source & 0xFF)), 0) >> 7)
+                : (SDL_GetGamepadButton(pad, SDL_GamepadButton(binding.source)) ? 255 : 0);
+        if (value) PressPad(out, binding.target, value);
+    }
+    auto axis = [&](SDL_GamepadAxis a) { return int(SDL_GetGamepadAxis(pad, a)); };
+    // SDL's sticks have y down
+    // not plain negation: -32768 has no positive
+    out.lx = int16_t(axis(SDL_GAMEPAD_AXIS_LEFTX));
+    out.ly = int16_t(-1 - axis(SDL_GAMEPAD_AXIS_LEFTY));
+    out.rx = int16_t(axis(SDL_GAMEPAD_AXIS_RIGHTX));
+    out.ry = int16_t(-1 - axis(SDL_GAMEPAD_AXIS_RIGHTY));
+    return out;
+}
+
+uint32_t DigitalButtonMask(const Pad& x) {
+    uint32_t mask = x.buttons;
+    for (int b = 0; b < 6; ++b) {
+        if (x.analog[b] > 32) mask |= (1u << (16 + b));
+    }
+    return mask;
+}
+
+// Single-player input lives on port 0. If port 0 has no button pressed (e.g.
+// empty or occupied by an idle virtual controller like Sunshine / ViGEmBus)
+// and a controller on port 1..3 registers a fresh digital button press edge
+// (0 -> 1), promote it into port 0. Using button press edges rather than analog
+// axes prevents resting pedals, throttles, or drifting secondary devices from
+// stealing port 0. Caller holds g_lock.
+void PromoteActivePad(Pad& p, const PadBinding (&bindings)[kPadBindingCount]) {
+    static SDL_JoystickID prev_id[4] = {};
+    static uint32_t prev_buttons[4] = {};
+    const uint32_t b0 = DigitalButtonMask(p);
+    prev_id[0] = g_pads[0] ? SDL_GetGamepadID(g_pads[0]) : 0;
+    prev_buttons[0] = b0;
+    for (int i = 1; i < 4; ++i) {
+        if (!g_pads[i]) {
+            prev_id[i] = 0;
+            prev_buttons[i] = 0;
+            continue;
+        }
+        const SDL_JoystickID id = SDL_GetGamepadID(g_pads[i]);
+        const Pad candidate = ReadGamepad(g_pads[i], bindings);
+        const uint32_t bi = DigitalButtonMask(candidate);
+        const bool baseline = (id != prev_id[i]);
+        const uint32_t newly_pressed = baseline ? 0u : (bi & ~prev_buttons[i]);
+        prev_id[i] = id;
+        prev_buttons[i] = bi;
+        if (b0 == 0 && newly_pressed != 0) {
+            std::swap(g_pads[0], g_pads[i]);
+            std::swap(prev_id[0], prev_id[i]);
+            std::swap(prev_buttons[0], prev_buttons[i]);
+            UpdatePromptType();
+            const char* name = SDL_GetGamepadName(g_pads[0]);
+            LOGR("input: promoted controller from port %d to port 1: %s", i + 1, name ? name : "");
+            p = candidate;
+            break;
+        }
+    }
+}
+
+}  // namespace
+
 Pad Poll(int port) {
     Pad p;
     {
         std::lock_guard lock(g_lock);
         UpdatePads();
-        if (SDL_Gamepad* pad = port >= 0 && port < 4 ? g_pads[port] : nullptr) {
-            p.connected = true;
-            PadBinding bindings[kPadBindingCount];
-            PadBindings(bindings);
-            for (const auto& binding : bindings) {
-                // 0 to 32767 into 0 to 255
-                const uint8_t value =
-                    binding.source & kPadAxis
-                        ? uint8_t(std::max<int>(SDL_GetGamepadAxis(pad, SDL_GamepadAxis(binding.source & 0xFF)), 0) >> 7)
-                        : (SDL_GetGamepadButton(pad, SDL_GamepadButton(binding.source)) ? 255 : 0);
-                if (value) PressPad(p, binding.target, value);
-            }
-            auto axis = [&](SDL_GamepadAxis a) { return int(SDL_GetGamepadAxis(pad, a)); };
-            // SDL's sticks have y down
-            // not plain negation: -32768 has no positive
-            p.lx = int16_t(axis(SDL_GAMEPAD_AXIS_LEFTX));
-            p.ly = int16_t(-1 - axis(SDL_GAMEPAD_AXIS_LEFTY));
-            p.rx = int16_t(axis(SDL_GAMEPAD_AXIS_RIGHTX));
-            p.ry = int16_t(-1 - axis(SDL_GAMEPAD_AXIS_RIGHTY));
+        PadBinding bindings[kPadBindingCount];
+        PadBindings(bindings);
+        if (port >= 0 && port < 4 && g_pads[port]) {
+            p = ReadGamepad(g_pads[port], bindings);
         }
+        if (!port) PromoteActivePad(p, bindings);
     }
     bool from_keyboard_mouse = false;
     if (port == 0) {
