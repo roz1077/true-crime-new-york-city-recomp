@@ -310,6 +310,10 @@ void DefaultKeyBindings(KeyBinding (&out)[kKeyBindingCount]) {
         {Back, Context::Any, {'q', SDLK_TAB}},                                 // badge / horn / siren
         {LS, Context::Any, {lower_ls}},
         {RS, Context::Any, {SDLK_LSHIFT, SDLK_RSHIFT}},
+        {Up, Context::Any, {'1'}},                                             // weapon group up / camera
+        {Down, Context::Any, {'2'}},                                           // weapon group down
+        {Left, Context::Any, {'3'}},                                           // previous weapon
+        {Right, Context::Any, {'4'}},                                          // next weapon
         {Start, Context::Any, {}},                                             // Escape, fixed
     };
     std::copy(std::begin(table), std::end(table), out);
@@ -432,10 +436,11 @@ bool ReadKeyboardMouse(Pad& pad) {
             const float gain = float(std::clamp(g_mouse_sensitivity_percent, 10u, 400u)) * 0.01f;
             auto shape = [](int counts, float gain) {
                 // ignore one-count sensor jitter, then keep every real move
-                // above the guest's stick dead zone
+                // above the guest's stick dead zone (including Compstat map
+                // navigation at sensitivities below 100%)
                 if (counts > -2 && counts < 2) return int16_t(0);
-                const float t = std::min(std::fabs(float(counts)) / 100.0f, 1.0f);
-                const float s = std::min(std::max(std::cbrt(t), 0.45f), 1.0f) * gain;
+                const float t = std::min(std::fabs(float(counts)) * gain / 100.0f, 1.0f);
+                const float s = std::clamp(std::cbrt(t), 0.45f, 1.0f);
                 return int16_t(std::clamp((counts < 0 ? -s : s) * 32767.0f, -32767.0f, 32767.0f));
             };
             g_mouse_rx = shape(g_mouse_x, gain);
@@ -500,7 +505,8 @@ namespace {
 constexpr const char* kActionNames[kKeyBindingCount] = {
     "move_forward", "move_back", "move_left", "move_right", "light_attack", "grapple", "heavy_attack", "jump",
     "drive_accelerate", "drive_handbrake", "drive_brake", "drive_y", "reload", "use", "aim", "fire",
-    "back", "left_stick_click", "right_stick_click", "start"};
+    "back", "left_stick_click", "right_stick_click", "weapon_group_up", "weapon_group_down", "weapon_prev",
+    "weapon_next", "start"};
 constexpr const char* kPadInputNames[kPadBindingCount] = {
     "Up", "Down", "Left", "Right", "Start", "Back", "LS", "RS", "A", "B", "X", "Y", "Black", "White", "LT", "RT"};
 constexpr const char* kMouseNames[] = {"MouseLeft", "MouseMiddle", "MouseRight", "Mouse4", "Mouse5"};

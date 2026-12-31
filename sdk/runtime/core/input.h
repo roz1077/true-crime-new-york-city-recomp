@@ -29,7 +29,7 @@ struct PadBinding {
     PadInput target;  // Up..RT
     int source;
 };
-inline constexpr int kKeyBindingCount = 20;
+inline constexpr int kKeyBindingCount = 24;
 inline constexpr int kPadBindingCount = 16;
 void KeyBindings(KeyBinding (&out)[kKeyBindingCount]);
 // settings.toml [controls]: keyboard actions by name, controller inputs by SDL name;

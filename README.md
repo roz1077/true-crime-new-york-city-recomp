@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <a href="../../releases/tag/v1.0.6"><img alt="v1.0.6 release" height="20" src="https://img.shields.io/badge/release-v1.0.6-blue"></a>
+  <a href="../../releases/tag/v1.0.7"><img alt="v1.0.7 release" height="20" src="https://img.shields.io/badge/release-v1.0.7-blue"></a>
   <img alt="Windows and Linux" height="20" src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-2ea44f">
   <a href="LICENSE"><img alt="MIT license" height="20" src="https://img.shields.io/badge/license-MIT-green"></a>
   <img alt="Stable" height="20" src="https://img.shields.io/badge/status-stable-brightgreen">
@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <a href="../../releases/tag/v1.0.6"><strong>Download</strong></a> ·
+  <a href="../../releases/tag/v1.0.7"><strong>Download</strong></a> ·
   <a href="README-LINUX.md">Linux / SteamOS guide</a> ·
   <a href="#building-from-source">Build from source</a> ·
   <a href="../../issues">Report an issue</a>
@@ -37,7 +37,7 @@ The port adds a modern graphics menu, widescreen support, controller and raw mou
 
 | | Windows | Linux / SteamOS |
 |---|---|---|
-| **Download** | [TrueCrimeNYC.zip](../../releases/tag/v1.0.6) | [TrueCrimeNYC-linux-x86_64.tar.gz](../../releases/tag/v1.0.6) |
+| **Download** | [TrueCrimeNYC.zip](../../releases/tag/v1.0.7) | [TrueCrimeNYC-linux-x86_64.tar.gz](../../releases/tag/v1.0.7) |
 | **Install** | Extract, then put your game files in `assets/` (or install via [RecompLauncher](https://recomplauncher.com/game/true-crime-new-york-city-recomp)) | Extract, then put your game files in `assets/` (or install via [RecompLauncher](https://recomplauncher.com/game/true-crime-new-york-city-recomp)) |
 | **Run** | `TrueCrimeNYC.exe` | `./TrueCrimeNYC` |
 | **Renderer** | Direct3D 12 (default) or Vulkan (`TCNYC_RENDERER=vulkan`) | Vulkan (leave Proton **off** in Steam) |

@@ -3,8 +3,8 @@
 1 ICON "TrueCrimeNYC.ico"
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 1,0,6,0
- PRODUCTVERSION 1,0,6,0
+ FILEVERSION 1,0,7,0
+ PRODUCTVERSION 1,0,7,0
  FILEFLAGSMASK 0x3fL
 #ifdef _DEBUG
  FILEFLAGS VS_FF_DEBUG
@@ -21,7 +21,7 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "NYC REEDux contributors"
             VALUE "FileDescription", "NYC REEDux - native static recompilation"
-            VALUE "FileVersion", "1.0.6.0"
+            VALUE "FileVersion", "1.0.7.0"
             VALUE "InternalName", "TrueCrimeNYC"
 #if TCNYC_PAL_DE
             VALUE "OriginalFilename", "TrueCrimeNYCPALDE.exe"
@@ -33,7 +33,7 @@ BEGIN
             VALUE "OriginalFilename", "TrueCrimeNYC.exe"
 #endif
             VALUE "ProductName", "NYC REEDux"
-            VALUE "ProductVersion", "1.0.6.0"
+            VALUE "ProductVersion", "1.0.7.0"
             VALUE "Comments", "Unofficial native port. Requires the user's own game files."
         END
     END

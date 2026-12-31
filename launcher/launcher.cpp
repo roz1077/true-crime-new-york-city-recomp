@@ -645,10 +645,11 @@ struct Controls {
             "Light attack", "Grapple / human shield", "Heavy attack", "Jump / climb",
             "Accelerate", "Handbrake", "Brake / reverse", "Vehicle Y action",
             "Reload / block", "Use / enter vehicle", "Aim / lock on", "Fire",
-            "Badge / horn / siren", "Left stick click", "Right stick click", "Pause"};
+            "Badge / horn / siren", "Left stick click", "Right stick click",
+            "Weapon group up / camera", "Weapon group down", "Previous weapon", "Next weapon", "Pause"};
         constexpr struct { const char *title; int first, last; } groups[] = {
             {"KEYBOARD: MOVEMENT", 0, 3}, {"KEYBOARD: ON FOOT", 4, 7},
-            {"KEYBOARD: DRIVING", 8, 11}, {"KEYBOARD: EVERYWHERE", 12, 18}};
+            {"KEYBOARD: DRIVING", 8, 11}, {"KEYBOARD: EVERYWHERE", 12, 22}};
         // Aim: the controller's right-stick response and speed, and the mouse's speeds. Each one is its
         // own settings.toml key, written when the choice changes.
         const auto percent = [](uint32_t v) { return std::to_string(v) + "%"; };

@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.7 (2026-12-31)
+
+### Gameplay & Precision Aim (All Regions)
+
+- **Restored original Xbox vehicle, tire, and occupant hit detection.** Removed the Beta 6.5 through-hull occupant raycast overrides (`sub_001547D0`, `sub_002169E0`, `sub_001462B0`) that could redirect Precision Aim tire shots onto seated suspects inside multi-passenger vehicles and cause neutralized passengers to float away downed. Kept only the local-player 2-raycasts-per-tick unthrottle (`sub_000E92B0`) across US NTSC, PAL, PAL-EU, and PAL-DE.
+
+### Input & Controls (Windows & Linux, All Regions)
+
+- **Fixed Compstat map mouse navigation below 100% mouse sensitivity.** Applied the mouse sensitivity multiplier before the fallback stick deadzone floor (`0.45`) in `ReadKeyboardMouse()`, keeping the pause map cursor responsive across the full `10%–400%` sensitivity range.
+- **Added rebindable keyboard keys for weapon group and weapon cycling.** Added `1` (`Weapon group up / camera`), `2` (`Weapon group down`), `3` (`Previous weapon`), and `4` (`Next weapon`) to both the Launcher and F10 Controls menus, while keeping Mouse Wheel and Arrow keys working as before.
+
 ## 1.0.6 (2026-12-31)
 
 ### Input & Controllers (Windows & Linux, All Regions)

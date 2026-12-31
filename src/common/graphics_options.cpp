@@ -225,7 +225,8 @@ constexpr const char *kKeyActions[kKeyRows] = {
     "Light attack", "Grapple / human shield", "Heavy attack", "Jump / climb",
     "Car: accelerate", "Car: handbrake", "Car: brake / reverse", "Car: Y action",
     "Reload / block", "Use / enter vehicle", "Aim / lock on", "Fire",
-    "Badge / horn / siren", "Left stick click", "Right stick click"};
+    "Badge / horn / siren", "Left stick click", "Right stick click",
+    "Weapon group up / camera", "Weapon group down", "Previous weapon", "Next weapon"};
 constexpr const char *kPadActions[kPadRows] = {
     "D-pad up", "D-pad down", "D-pad left", "D-pad right", "Pause", "Badge / horn / siren",
     "Left stick click", "Right stick click", "A: light attack / accelerate", "B: grapple / handbrake",
